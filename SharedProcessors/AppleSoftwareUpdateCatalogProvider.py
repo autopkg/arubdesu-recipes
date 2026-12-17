@@ -26,7 +26,7 @@ import os
 import plistlib
 import re
 import xml.etree.ElementTree as ElementTree
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 # pyright: reportMissingImports=false
@@ -47,6 +47,15 @@ STRINGS_LINE = re.compile(r'"(?P<key>[^"]+)"\s*=\s*"(?P<value>[^"]*)";')
 BETA_WORD = re.compile(r"\bbeta\b", re.IGNORECASE)
 # autopkg's %VAR% substitution hands a recipe's <true/> over as "True" and <false/> as "".
 TRUE_STRINGS = ("true", "yes", "1", "on")
+# In a .dist's checks, compareVersions(system.version.ProductVersion, '26.4') < 0 rejects macOS
+# below 26.4 and ... '26.9') > 0 rejects macOS above 26.9. Safari .dist files gate on these in
+# InstallationCheck() and VolumeCheck() instead of <allowed-os-versions>.
+OS_COMPARISON = re.compile(
+    r"compareVersions\(\s*(?P<subject>[\w.]+)\.ProductVersion\s*,\s*'(?P<bound>[0-9.]+)'\s*\)"
+    r"\s*(?P<operator>[<>])\s*0"
+)
+# VolumeCheck() reads the target's version into a variable: var v = (my.target.systemVersion || ...
+SYSTEM_VERSION_VARIABLE = re.compile(r"var\s+(?P<name>\w+)\s*=\s*\(?\s*my\.target\.systemVersion\b")
 
 
 def truthy(value: Any, default: bool = False) -> bool:
@@ -117,6 +126,55 @@ def dist_maximum_os(dist_root: ElementTree.Element) -> str:
     return ".".join(str(part) for part in parts) + ".99"
 
 
+def script_function_body(script: str, name: str) -> str:
+    """The text between the braces of JavaScript function name, or empty when it isn't there."""
+    match = re.search(r"function\s+" + re.escape(name) + r"\s*\([^)]*\)\s*\{", script)
+    if not match:
+        return ""
+    depth, start = 1, match.end()
+    for index in range(start, len(script)):
+        if script[index] == "{":
+            depth += 1
+        elif script[index] == "}":
+            depth -= 1
+            if not depth:
+                return script[start:index]
+    return ""
+
+
+def dist_script_os_bounds(
+    dist_root: ElementTree.Element, log: Optional[Callable[[str], None]] = None
+) -> Tuple[str, str]:
+    """The macOS minimum and inclusive maximum the .dist's installation and volume checks
+    enforce, for .dist files without <allowed-os-versions>, such as Safari's.
+
+    Only comparisons of system.version.ProductVersion, or of a variable assigned from
+    my.target.systemVersion, against a literal are read; other checks are left alone. A bound
+    the checks give more than one value for is left empty."""
+    script = "\n".join(element.text or "" for element in dist_root.iter("script"))
+    names = [
+        (element.get("script") or "").split("(")[0].strip()
+        for element in (dist_root.find("installation-check"), dist_root.find("volume-check"))
+        if element is not None
+    ]
+    minimums: Set[str] = set()
+    maximums: Set[str] = set()
+    for name in filter(None, names):
+        body = script_function_body(script, name)
+        subjects = {"system.version"} | {
+            match["name"] for match in SYSTEM_VERSION_VARIABLE.finditer(body)
+        }
+        for match in OS_COMPARISON.finditer(body):
+            if match["subject"] in subjects:
+                (minimums if match["operator"] == "<" else maximums).add(match["bound"])
+    bounds = []
+    for kind, values in (("minimum", minimums), ("maximum", maximums)):
+        if len(values) > 1 and log:
+            log(f"The .dist's checks give more than one macOS {kind}: {sorted(values)}")
+        bounds.append(values.pop() if len(values) == 1 else "")
+    return bounds[0], bounds[1]
+
+
 def dist_host_architectures(dist_root: ElementTree.Element) -> str:
     """The <options hostArchitectures> attribute; Command Line Tools .dist files carry it."""
     options = dist_root.find("options")
@@ -173,6 +231,14 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "default": "",
             "description": "Only consider products whose resolved title contains this text.",
         },
+        "require_os_range": {
+            "required": False,
+            "default": False,
+            "description": (
+                "Fail unless the chosen product's .dist gives both a macOS minimum and maximum, "
+                "for products such as Safari that must never reach the wrong macOS."
+            ),
+        },
         "include_betas": {
             "required": False,
             "default": False,
@@ -214,7 +280,10 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         "package_size": {"description": "Package size in bytes, from the catalog."},
         "dist_url": {"description": "URL of the English .dist that supplied the metadata."},
         "minimum_os_version": {
-            "description": "The .dist's lowest allowed macOS version, from <allowed-os-versions>."
+            "description": (
+                "The .dist's lowest allowed macOS version, from <allowed-os-versions>, or from "
+                "its installation and volume checks when it has none."
+            )
         },
         "host_architectures": {
             "description": (
@@ -226,7 +295,8 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "description": (
                 "The highest macOS version below the .dist's exclusive 'before' bound, in a form "
                 "Munki compares inclusively: before 28.0 becomes 27.99, before 15.4 becomes "
-                "15.3.99. Empty when the .dist sets no upper bound."
+                "15.3.99. Without <allowed-os-versions>, the highest version the .dist's checks "
+                "accept, e.g. 26.9 for Safari for Tahoe. Empty when the .dist sets no upper bound."
             )
         },
         "product_packages": {
@@ -298,6 +368,14 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             key=lambda candidate: (APLooseVersion(candidate["version"]), candidate["post_date"]),
         )
         winner.pop("beta")
+        if truthy(self.env.get("require_os_range")) and not (
+            winner["minimum_os_version"] and winner["maximum_os_version"]
+        ):
+            raise ProcessorError(
+                f"{winner['title']} ({winner['product_key']}) has no macOS range in its .dist, "
+                f"and require_os_range is set: minimum '{winner['minimum_os_version']}', "
+                f"maximum '{winner['maximum_os_version']}'."
+            )
         self.env.update(winner)
         # Munki pkginfo keys for whichever bounds the .dist sets.
         gating: Dict[str, Any] = {
@@ -354,6 +432,10 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             self.output(f"Skipping {product_key}: {dist_url} names no version")
             return None
         post_date = product.get("PostDate")
+        if dist_root.find("volume-check/allowed-os-versions/os-version") is not None:
+            minimum_os, maximum_os = dist_minimum_os(dist_root), dist_maximum_os(dist_root)
+        else:
+            minimum_os, maximum_os = dist_script_os_bounds(dist_root, self.output)
         return {
             "url": package["URL"],
             "package_filename": os.path.basename(urlparse(package["URL"]).path),
@@ -368,8 +450,8 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "post_date": post_date.isoformat() if post_date else "",
             "package_size": int(package.get("Size", 0)),
             "dist_url": dist_url,
-            "minimum_os_version": dist_minimum_os(dist_root),
-            "maximum_os_version": dist_maximum_os(dist_root),
+            "minimum_os_version": minimum_os,
+            "maximum_os_version": maximum_os,
             "host_architectures": dist_host_architectures(dist_root),
             # One dict of plain values per package, which an AutoPkg env can carry.
             "product_packages": [
