@@ -60,6 +60,10 @@
 		</dict>
 		<dict>
 			<key>Processor</key>
+			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Processor</key>
 			<string>com.github.arubdesu.shared/AppleSoftwareUpdateProductDownloader</string>
 			<key>Arguments</key>
 			<dict>
@@ -68,10 +72,6 @@
 				<key>only_package_filename</key>
 				<string>%DOWNLOAD_EXECUTABLES_ONLY%</string>
 			</dict>
-		</dict>
-		<dict>
-			<key>Processor</key>
-			<string>EndOfCheckPhase</string>
 		</dict>
 	</array>
 </dict>
