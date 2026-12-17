@@ -43,6 +43,19 @@ __all__ = ["AppleSoftwareUpdateCatalogProvider"]
 GZIP_MAGIC = b"\x1f\x8b"
 # A .dist's <strings language="English"> block holds .strings lines: "SU_TITLE" = "Command ...";
 STRINGS_LINE = re.compile(r'"(?P<key>[^"]+)"\s*=\s*"(?P<value>[^"]*)";')
+# The release catalog still carries old betas, e.g. 042-32697 "Command Line Tools beta 7 for Xcode".
+BETA_WORD = re.compile(r"\bbeta\b", re.IGNORECASE)
+# autopkg's %VAR% substitution hands a recipe's <true/> over as "True" and <false/> as "".
+TRUE_STRINGS = ("true", "yes", "1", "on")
+
+
+def truthy(value: Any, default: bool = False) -> bool:
+    """Recipe plists hand us real bools; execute_shell and env vars hand us strings."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in TRUE_STRINGS
+    return bool(value)
 
 
 def dist_strings(dist_root: ElementTree.Element) -> Dict[str, str]:
@@ -160,6 +173,14 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "default": "",
             "description": "Only consider products whose resolved title contains this text.",
         },
+        "include_betas": {
+            "required": False,
+            "default": False,
+            "description": (
+                "Also consider products whose title or SU_VERS says beta. The release catalog "
+                "still lists some, so they are skipped by default."
+            ),
+        },
         "pkg_ref_id": {
             "required": False,
             "default": "",
@@ -239,6 +260,13 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             if candidate:
                 candidates.append(candidate)
         self.output(f"{len(candidates)} products in the catalog carry {wanted}")
+        if not truthy(self.env.get("include_betas")):
+            for candidate in candidates:
+                if candidate["beta"]:
+                    self.output(
+                        f"Skipping {candidate['product_key']}, a beta: {candidate['title']}"
+                    )
+            candidates = [candidate for candidate in candidates if not candidate["beta"]]
         major_version = str(self.env.get("major_version") or "")
         title_contains = self.env.get("title_contains") or ""
         # Keep only the products that pass both optional filters.
@@ -258,6 +286,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             eligible,
             key=lambda candidate: (APLooseVersion(candidate["version"]), candidate["post_date"]),
         )
+        winner.pop("beta")
         self.env.update(winner)
         # Munki pkginfo keys for whichever bounds the .dist sets.
         gating: Dict[str, Any] = {
@@ -299,7 +328,8 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             raise ProcessorError(f"Cannot parse {dist_url}: {parse_error}") from parse_error
         title_element = dist_root.find("title")
         title_key = (title_element.text or "").strip() if title_element is not None else ""
-        title = dist_strings(dist_root).get(title_key, title_key)
+        strings = dist_strings(dist_root)
+        title = strings.get(title_key, title_key)
         pkg_ref_id = self.env.get("pkg_ref_id") or ""
         if pkg_ref_id:
             version, build = pkg_ref_version(dist_root, pkg_ref_id), ""
@@ -317,6 +347,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "build": build,
             "title": title,
             "product_key": product_key,
+            "beta": bool(BETA_WORD.search(title) or BETA_WORD.search(strings.get("SU_VERS", ""))),
             "post_date": post_date.isoformat() if post_date else "",
             "package_size": int(package.get("Size", 0)),
             "dist_url": dist_url,

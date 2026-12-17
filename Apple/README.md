@@ -41,7 +41,7 @@ Control flow:
 3. Fetch each product's English `.dist` with curl `--fail`. A failed fetch stops the run.
 4. Read the title from `<title>`. A key such as the Command Line Tools' `SU_TITLE` is resolved through the `.dist`'s `<strings language="English">` table.
 5. Read the version and build from the `<auxinfo>` dictionary's `VERSION` and `BUILD` keys, which installer `.dist` files carry. With `pkg_ref_id` set, read the version from that `pkg-ref` instead, matching either its `id` or its `packageIdentifier`, because older Command Line Tools `.dist` files use the short id `CLTools_Executables`. A product whose `.dist` names no version is skipped with a message.
-6. Keep products whose version starts with `major_version`, when set, and whose title contains `title_contains`, when set.
+6. Drop betas, products whose title or `SU_VERS` has the word "beta", unless `include_betas` is true; each is logged. The release catalog still lists some: `042-32697`, "Command Line Tools beta 7 for Xcode", posted 2023-08-22. Then keep products whose version starts with `major_version`, when set, and whose title contains `title_contains`, when set.
 7. Choose the highest `APLooseVersion`, with the newer post date breaking a tie. Post date alone is wrong: on 2026-10-22 the newest-posted installer, posted after macOS 27.0.1, was macOS Sequoia 15.8.1.
 
 | Input | Meaning |
@@ -52,6 +52,7 @@ Control flow:
 | `major_version` | first version component to keep, e.g. `26`; empty keeps all |
 | `title_contains` | text the resolved title must contain |
 | `pkg_ref_id` | take the version from this `pkg-ref` instead of `<auxinfo>` |
+| `include_betas` | also consider betas; false by default |
 
 Outputs: `url`, `package_filename` (the file name that matched, which the product downloader is given), `version`, `build` (empty when `pkg_ref_id` supplied the version), `title`, `product_key`, `post_date`, `package_size`, `dist_url`, `minimum_os_version` (the `min` of the .dist's `<allowed-os-versions>`), `maximum_os_version` (its exclusive `before` turned into an inclusive bound for Munki: 28.0 becomes 27.99, 15.4 becomes 15.3.99), `host_architectures` (the .dist's `hostArchitectures`, comma separated; Command Line Tools .dist files carry it, installer .dist files do not), `product_packages` (every package in the product, with its URL, size and digest), and `additional_pkginfo` (those bounds and architectures as Munki pkginfo keys, for `MunkiPkginfoMerger`).
 
