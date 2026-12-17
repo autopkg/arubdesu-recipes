@@ -1,6 +1,6 @@
 # Packages from Apple's software update catalog
 
-These recipes find packages in Apple's public software update catalog: the macOS installer (`InstallAssistant.pkg`), and the Command Line Tools component package (`CLTools_Executables.pkg`). From the latter, `AppleGit` packages Apple's own Git, with its keychain credential helper, so a Mac gets Git without the rest of the Command Line Tools.
+These recipes find packages in Apple's public software update catalog: the macOS installer (`InstallAssistant.pkg`), the Command Line Tools component package (`CLTools_Executables.pkg`), and Safari for older macOS (`Safari<version><Codename>Auto.pkg`). From the latter, `AppleGit` packages Apple's own Git, with its keychain credential helper, so a Mac gets Git without the rest of the Command Line Tools.
 
 | Recipe | Identifier | What it does |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ These recipes find packages in Apple's public software update catalog: the macOS
 | `AppleGit.pkg` | `com.github.autopkg.arubdesu-recipes.applegit.pkg` | builds a package of Apple's Git from the Command Line Tools, at `/opt/apple-git` |
 | `AppleGit.munki` | `com.github.autopkg.arubdesu-recipes.munki.applegit` | imports it into Munki |
 | `AppleGit.install` | `com.github.autopkg.arubdesu-recipes.install.applegit` | installs it on the build Mac |
+| `AppleSafari.download` | `com.github.autopkg.arubdesu-recipes.applesafari.download` | finds and downloads the highest Safari for one older macOS line, and its .dist; `--check` reports a new one |
 
 ## The catalog
 
@@ -156,6 +157,34 @@ HTTPS with Apple's Git goes through `/usr/lib/libcurl.4.dylib`, whose default ba
 
 Whether Apple's license allows deploying Apple's Git across a fleet without the rest of the Command Line Tools is unresolved. The license in the Command Line Tools 27.0 `.dist` allows "only as many internal use copies of the Developer Software as reasonably necessary to use the Developer Software as permitted under this License" and distribution of "such copies only to your employees whose job duties require them to so use the Developer Software". Settle that before deploying `AppleGit` beyond testing.
 
+## `AppleSafari`
+
+Apple ships Safari for the macOS versions before the current one through the catalog, one product per Safari release and macOS line, each a single component package named after the version and the macOS codename. The provider takes the highest version for the line, so Sequoia gets 27.3 although the catalog still lists 26.6.1 for it. On 2026-12-17:
+
+| `SAFARI_MACOS` | Product | Safari | macOS range | `CFBundleVersion` | `softwareupdate` label |
+| --- | --- | --- | --- | --- | --- |
+| `Tahoe` (default) | `142-36201` | 27.3 | 26.4 to 26.9 | `21626.1.17.18.2` | `Safari27.3TahoeAuto-27.3` |
+| `Sequoia` | `142-43846` | 27.3 | 15.4 to 15.9 | `20626.1.17.18.2` | `Safari27.3SequoiaAuto-27.3` |
+| `Sonoma` | `140-79456` | 26.6.1 | 14.6 to 14.9 | `19624.5.1.18.3` | `Safari26.6.1SonomaAuto-26.6.1` |
+| `Ventura` | `093-01291` | 18.6 | 13.4 to 13.9 | `18621.3.11.19.1` | `Safari18.6VenturaAuto-18.6` |
+
+`AppleSafari.download`:
+
+1. `AppleSoftwareUpdateCatalogProvider` fetches the catalog and finds the highest Safari carrying a package matching `Safari[0-9.]+%SAFARI_MACOS%Auto\.pkg`, with `title_contains` `Safari` (which also leaves out Safari Technology Preview), `require_os_range` true, so a product whose .dist gives no range stops the run, and `report_new_selection` true, so `--check` reports a new Safari for the line. Its version is the .dist's `SU_VERS`, such as `27.3`, and its range comes from the .dist's `InstallationCheck()` and `VolumeCheck()`, since it has no `<allowed-os-versions>`.
+2. `EndOfCheckPhase`.
+3. `AppleSoftwareUpdateProductDownloader` downloads the package and the .dist.
+
+There is no `.pkg`, `.munki` or `.install` recipe, because a package built from these cannot install on a Mac with System Integrity Protection on. The component's payload goes to `/Library/Apple/Safari` (a cryptex disk image that the postinstall grafts with `cryptegraft`; `/Applications/Safari.app` is a symbolic link into `/System/Cryptexes/App`), and `/Library/Apple` is SIP-restricted, so only an Apple-signed package may write there. Tested on macOS Sequoia 15.6.1 with SIP on:
+
+- The product rebuilt with `AppleSoftwareUpdateProductBuilder`, which is unsigned, fails in `shove` moving its files into `/Library/Apple` ("An unexpected error occurred while moving files to the final destination"), through `installer` and through Munki alike. The Command Line Tools and Pro Video Formats install to unrestricted folders, so their rebuilt products work.
+- The Apple-signed component on its own is refused because its `PackageInfo` sets `requires-distribution-check="true"` (`PKInstallErrorDomain` 109, "requires additional components and cannot be installed independently").
+- Apple's .dist beside the component, or a package holding only the Distribution with the component outside it, finds no software to install.
+- `softwareupdate --install Safari27.3SequoiaAuto-27.3` installed it in 8 seconds. The label is the package name without `.pkg`, a hyphen and `SU_VERS`; the other labels in the table follow that pattern but were not checked.
+
+So the way to deploy these is Software Update itself, for example a Munki `nopkg` item whose `postinstall_script` runs `softwareupdate --install` with that label, with an `installs` item for `/Applications/Safari.app` compared on `CFBundleVersion` (after the install above, Munki saw such an item as installed). The short version cannot be the check: Safari 27.3 for Tahoe and for Sequoia both have `CFBundleShortVersionString` 27.3. The `CFBundleVersion` is in the downloaded package: expand it, extract its payload, and read `System/Applications/Safari.app/Contents/Info.plist` from the disk image in `Library/Apple/Safari/Cryptex/`, which `Versioner` can read through. AutoPkg's `MunkiImporter` imports only packages, so such an item needs its own processor or a pkginfo kept by hand.
+
+Older lines are in the catalog too. `Monterey` (17.6, `062-47822`, 12.5 to 12.9) and `BigSur` (16.6.1, `042-27539`, 11.6 to 11.9) download, and carry a plain `Applications/Safari.app` rather than a cryptex image. `Catalina`, `Mojave` and `HighSierra` (15.6.1, 14.1.2 and 13.1.2) stop at the provider: their checks give two different minimums (`10.15` and `10.15.7` for Catalina), so with `require_os_range` the run ends rather than guess, and their .dist names `i386` as the host architecture.
+
 ## Checks
 
 ```sh
@@ -179,6 +208,7 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | | a `.dist` fails to download or is not XML |
 | | both or neither of `package_filename` and `package_regex` are set |
 | | no product carries `package_filename` (or a match for `package_regex`) with a version, `major_version` and `title_contains` that match |
+| | `require_os_range` is set and the chosen product's .dist gives no macOS minimum or maximum |
 | `URLDownloader` (package), `AppleSoftwareUpdateProductDownloader` | a package or the .dist does not download, or a package's size or table-of-contents digest differs from the catalog |
 | `CodeSignatureVerifier` (package) | the package's signing chain is not Software Update, Apple Software Update Certification Authority, Apple Root CA |
 | `FlatPkgUnpacker`, `PkgPayloadUnpacker` | the package or its payload does not expand |
