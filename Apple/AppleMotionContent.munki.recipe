@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Builds the Motion Supplemental Content product from Apple's .dist and its component packages, and imports it into Munki with the .dist's macOS range and architectures.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.munki.applemotioncontent</string>
+	<key>Input</key>
+	<dict>
+		<key>MUNKI_REPO_SUBDIR</key>
+		<string></string>
+		<key>NAME</key>
+		<string>AppleMotionContent</string>
+		<key>pkginfo</key>
+		<dict>
+			<key>catalogs</key>
+			<array>
+				<string>testing</string>
+			</array>
+			<key>category</key>
+			<string>Video</string>
+			<key>developer</key>
+			<string>Apple Inc.</string>
+			<key>display_name</key>
+			<string>Motion Supplemental Content</string>
+			<key>name</key>
+			<string>%NAME%</string>
+			<key>unattended_install</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>ParentRecipe</key>
+	<string>com.github.autopkg.arubdesu-recipes.applemotioncontent.pkg</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>additional_pkginfo comes from AppleSoftwareUpdateCatalogProvider: minimum_os_version, maximum_os_version and supported_architectures, whichever the product's .dist sets.</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>Values from the provider go here, not in the pkginfo Input: AutoPkg substitutes Input before any processor runs, so %title% there stays literal.</string>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>description</key>
+					<string>Apple's %title%: Motion templates, library content such as animated vector graphics, backgrounds and royalty-free still images, and sample media for Motion's help examples.</string>
+					<key>version</key>
+					<string>%version%</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiImporter</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_path</key>
+				<string>%pkg_path%</string>
+				<key>repo_subdirectory</key>
+				<string>%MUNKI_REPO_SUBDIR%</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

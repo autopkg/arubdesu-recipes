@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Finds the highest-versioned Motion supplemental content product (MotionContent.pkg, about 1.1 GB) in Apple's software update catalog and downloads every package it lists, plus Apple's .dist for the product, checking each package's size and digest against the catalog. Its version is the pkg-ref version, such as 1.0.0.0.1.1769503355, because SU_VERS is 1.0 for every release. The signatures are checked by the child recipe that builds the package.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.applemotioncontent.download</string>
+	<key>Input</key>
+	<dict>
+		<key>CATALOG_URL</key>
+		<string>https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz</string>
+		<key>NAME</key>
+		<string>AppleMotionContent</string>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Arguments</key>
+			<dict>
+				<key>catalog_url</key>
+				<string>%CATALOG_URL%</string>
+				<key>choose_by</key>
+				<string>post_date</string>
+				<key>package_regex</key>
+				<string>MotionContent\.pkg</string>
+				<key>pkg_ref_id</key>
+				<string>MotionContent</string>
+				<key>report_new_selection</key>
+				<true/>
+			</dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSoftwareUpdateCatalogProvider</string>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Arguments</key>
+			<dict>
+				<key>package_filename</key>
+				<string>%package_filename%</string>
+			</dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSoftwareUpdateProductDownloader</string>
+		</dict>
+	</array>
+</dict>
+</plist>
