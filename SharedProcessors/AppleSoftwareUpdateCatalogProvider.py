@@ -195,7 +195,18 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         "package_filename": {
             "description": "File name of the package that matched, for the product downloader."
         },
-        "version": {"description": "Version of the chosen product."},
+        "version": {
+            "description": (
+                "Version of the chosen product: the pkg-ref's with pkg_ref_id, else <auxinfo>'s "
+                "VERSION, else the .dist's SU_VERS."
+            )
+        },
+        "display_version": {
+            "description": (
+                "The .dist's SU_VERS, the short version Software Update shows (27.3 for "
+                "version 27.3.0.0.1796019205); version when the .dist has none."
+            )
+        },
         "build": {"description": "Build from <auxinfo>; empty when pkg_ref_id supplied version."},
         "title": {"description": "Product title, with localized keys resolved."},
         "product_key": {"description": "Catalog product key, e.g. 082-83364."},
@@ -336,6 +347,9 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         else:
             auxinfo = auxinfo_values(dist_root)
             version, build = str(auxinfo.get("VERSION", "")), str(auxinfo.get("BUILD", ""))
+            # Safari's .dist files have no <auxinfo> and no useful pkg-ref version; their
+            # SU_VERS is the Safari version.
+            version = version or strings.get("SU_VERS", "")
         if not version:
             self.output(f"Skipping {product_key}: {dist_url} names no version")
             return None
@@ -344,6 +358,9 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "url": package["URL"],
             "package_filename": os.path.basename(urlparse(package["URL"]).path),
             "version": version,
+            # SU_VERS is the version Software Update shows, 27.3 where the pkg-ref says
+            # 27.3.0.0.1796019205.
+            "display_version": strings.get("SU_VERS") or version,
             "build": build,
             "title": title,
             "product_key": product_key,

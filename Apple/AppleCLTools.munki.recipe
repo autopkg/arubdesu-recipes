@@ -24,8 +24,6 @@
 			</array>
 			<key>category</key>
 			<string>Development</string>
-			<key>description</key>
-			<string>Apple's %title%: clang, git, make, the macOS SDKs and the other developer tools in /Library/Developer/CommandLineTools, built from the same component packages and install logic softwareupdate uses. If you use Xcode, these tools are also embedded within the Xcode IDE.</string>
 			<key>developer</key>
 			<string>Apple Inc.</string>
 			<key>display_name</key>
@@ -49,6 +47,22 @@
 			<dict>
 				<key>Comment</key>
 				<string>additional_pkginfo comes from AppleSoftwareUpdateCatalogProvider: minimum_os_version, maximum_os_version and supported_architectures from the product's .dist.</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>Values from the provider go here, not in the pkginfo Input: AutoPkg substitutes Input before any processor runs, so %title% there stays literal. version is the short SU_VERS (27.3), not the pkg-ref version (27.3.0.0.1796019205).</string>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>description</key>
+					<string>Apple's %title%: clang, git, make, the macOS SDKs and the other developer tools in /Library/Developer/CommandLineTools, built from the same component packages and install logic softwareupdate uses. If you use Xcode, these tools are also embedded within the Xcode IDE.</string>
+					<key>version</key>
+					<string>%display_version%</string>
+				</dict>
 			</dict>
 		</dict>
 		<dict>

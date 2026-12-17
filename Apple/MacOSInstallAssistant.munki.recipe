@@ -25,20 +25,12 @@
 			</array>
 			<key>category</key>
 			<string>Utilities</string>
-			<key>description</key>
-			<string>Places Apple's %title% installer application (macOS %version%, build %build%) in /Applications. It does not upgrade macOS by itself; run the installer application, or use it with startosinstall, to do that.</string>
 			<key>developer</key>
 			<string>Apple Inc.</string>
-			<key>display_name</key>
-			<string>Install %title%</string>
-			<key>minimum_os_version</key>
-			<string>%minimum_os_version%</string>
 			<key>name</key>
 			<string>%NAME%</string>
 			<key>unattended_install</key>
 			<false/>
-			<key>version</key>
-			<string>%version%</string>
 		</dict>
 	</dict>
 	<key>MinimumVersion</key>
@@ -47,6 +39,26 @@
 	<string>com.github.autopkg.arubdesu-recipes.macosinstallassistant.download</string>
 	<key>Process</key>
 	<array>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>Values from the provider go here, not in the pkginfo Input: AutoPkg substitutes Input before any processor runs, so %version%, %title%, %build% and %minimum_os_version% there stay literal.</string>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>description</key>
+					<string>Places Apple's %title% installer application (macOS %version%, build %build%) in /Applications. It does not upgrade macOS by itself; run the installer application, or use it with startosinstall, to do that.</string>
+					<key>display_name</key>
+					<string>Install %title%</string>
+					<key>minimum_os_version</key>
+					<string>%minimum_os_version%</string>
+					<key>version</key>
+					<string>%version%</string>
+				</dict>
+			</dict>
+		</dict>
 		<dict>
 			<key>Arguments</key>
 			<dict>
