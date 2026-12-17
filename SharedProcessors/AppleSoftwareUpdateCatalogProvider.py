@@ -193,7 +193,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
     package_regex, has its English .dist fetched for a title, version and build. A pattern is
     for products whose package name varies: the Intel-capable Command Line Tools 26.x lines ship
     CLTools_Executables_Universal.pkg where the others ship CLTools_Executables.pkg. The version comes from the .dist's <auxinfo> BUILD and VERSION
-    keys, or from the pkg-ref named by pkg_ref_id. The winner is the highest version, not the
+    keys, or from the pkg-ref named by pkg_ref_id. By default the winner is the highest version, not the
     newest post date: Apple posts updates for older macOS lines after newer ones, so the most
     recently posted installer is often not the newest macOS."""
 
@@ -270,6 +270,16 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
                 "still lists some, so they are skipped by default."
             ),
         },
+        "choose_by": {
+            "required": False,
+            "default": "version",
+            "description": (
+                "version picks the highest version, the newer post date breaking a tie; post_date "
+                "picks the most recently posted, for products with one line whose versions do not "
+                "order releases, such as the Motion content, whose 2019 product's pkg-ref version "
+                "sorts above the current one's."
+            ),
+        },
         "pkg_ref_id": {
             "required": False,
             "default": "",
@@ -344,6 +354,9 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         package_regex = self.env.get("package_regex") or ""
         if bool(package_filename) == bool(package_regex):
             raise ProcessorError("Set exactly one of package_filename and package_regex.")
+        choose_by = self.env.get("choose_by") or "version"
+        if choose_by not in ("version", "post_date"):
+            raise ProcessorError(f"choose_by is '{choose_by}'; it must be version or post_date.")
         # What the log and errors call the package being looked for.
         wanted = package_filename or f"a package matching {package_regex}"
         pattern = re.compile(package_regex or re.escape(package_filename))
@@ -394,11 +407,17 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
                 f"No product carries {wanted} with major_version '{major_version}' "
                 f"and a title containing '{title_contains}'."
             )
-        # Highest version first; the newer post date wins a tie.
-        winner = max(
-            eligible,
-            key=lambda candidate: (APLooseVersion(candidate["version"]), candidate["post_date"]),
-        )
+        if choose_by == "post_date":
+            winner = max(eligible, key=lambda candidate: candidate["post_date"])
+        else:
+            # Highest version first; the newer post date wins a tie.
+            winner = max(
+                eligible,
+                key=lambda candidate: (
+                    APLooseVersion(candidate["version"]),
+                    candidate["post_date"],
+                ),
+            )
         winner.pop("beta")
         if truthy(self.env.get("require_os_range")) and not (
             winner["minimum_os_version"] and winner["maximum_os_version"]
