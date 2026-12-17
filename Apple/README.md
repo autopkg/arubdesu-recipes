@@ -37,7 +37,7 @@ The processor is ported from [`legacy-files/process_uma.py`](https://github.com/
 Control flow:
 
 1. Read `catalog_path`, gzip-compressed or plain.
-2. Select every product with a package whose URL file name is `package_filename`.
+2. Select every product with a package whose URL file name is `package_filename`, or matches `package_regex` as a whole. Exactly one of the two is set.
 3. Fetch each product's English `.dist` with curl `--fail`. A failed fetch stops the run.
 4. Read the title from `<title>`. A key such as the Command Line Tools' `SU_TITLE` is resolved through the `.dist`'s `<strings language="English">` table.
 5. Read the version and build from the `<auxinfo>` dictionary's `VERSION` and `BUILD` keys, which installer `.dist` files carry. With `pkg_ref_id` set, read the version from that `pkg-ref` instead, matching either its `id` or its `packageIdentifier`, because older Command Line Tools `.dist` files use the short id `CLTools_Executables`. A product whose `.dist` names no version is skipped with a message.
@@ -48,11 +48,12 @@ Control flow:
 | --- | --- |
 | `catalog_path` | the downloaded catalog |
 | `package_filename` | `InstallAssistant.pkg` or `CLTools_Executables.pkg` |
+| `package_regex` | instead of `package_filename`, a regular expression the whole file name must match, e.g. `CLTools_Executables(_Universal)?\.pkg` |
 | `major_version` | first version component to keep, e.g. `26`; empty keeps all |
 | `title_contains` | text the resolved title must contain |
 | `pkg_ref_id` | take the version from this `pkg-ref` instead of `<auxinfo>` |
 
-Outputs: `url`, `version`, `build` (empty when `pkg_ref_id` supplied the version), `title`, `product_key`, `post_date`, `package_size`, `dist_url`, `minimum_os_version` (the `min` of the .dist's `<allowed-os-versions>`), `maximum_os_version` (its exclusive `before` turned into an inclusive bound for Munki: 28.0 becomes 27.99, 15.4 becomes 15.3.99), `host_architectures` (the .dist's `hostArchitectures`, comma separated; Command Line Tools .dist files carry it, installer .dist files do not), `product_packages` (every package in the product, with its URL, size and digest), and `additional_pkginfo` (those bounds and architectures as Munki pkginfo keys, for `MunkiPkginfoMerger`).
+Outputs: `url`, `package_filename` (the file name that matched, which the product downloader is given), `version`, `build` (empty when `pkg_ref_id` supplied the version), `title`, `product_key`, `post_date`, `package_size`, `dist_url`, `minimum_os_version` (the `min` of the .dist's `<allowed-os-versions>`), `maximum_os_version` (its exclusive `before` turned into an inclusive bound for Munki: 28.0 becomes 27.99, 15.4 becomes 15.3.99), `host_architectures` (the .dist's `hostArchitectures`, comma separated; Command Line Tools .dist files carry it, installer .dist files do not), `product_packages` (every package in the product, with its URL, size and digest), and `additional_pkginfo` (those bounds and architectures as Munki pkginfo keys, for `MunkiPkginfoMerger`).
 
 On the 2026-10-22 catalog it chose Command Line Tools for Xcode 27.0, version `27.0.0.0.1788430756`, for macOS 26.6 or later on `arm64`; macOS 27 Golden Gate 27.0.1 (`26A434`) with no `major_version`; and macOS Tahoe 26.7.1 (`25G241`), installable from macOS 10.15, with `major_version` set to `26`.
 
@@ -88,9 +89,9 @@ The product in the catalog is nine component packages for 27.0, and the .dist pu
 `AppleCLTools.download`:
 
 1. `URLDownloader` saves the catalog.
-2. `AppleSoftwareUpdateCatalogProvider` finds the highest-versioned product carrying `CLTools_Executables.pkg`, with `pkg_ref_id` set to `com.apple.pkg.CLTools_Executables`, `title_contains` set to `Command Line Tools`, and `major_version` set to `MAJOR_VERSION` when it is not empty.
+2. `AppleSoftwareUpdateCatalogProvider` finds the highest-versioned product carrying `CLTools_Executables.pkg` or `CLTools_Executables_Universal.pkg` (`package_regex` `CLTools_Executables(_Universal)?\.pkg`; the Intel-capable 26.5 and 26.6 lines use the second name, every other line the first), with `pkg_ref_id` set to `com.apple.pkg.CLTools_Executables`, `title_contains` set to `Command Line Tools`, and `major_version` set to `MAJOR_VERSION` when it is not empty.
 3. `EndOfCheckPhase`. A `--check` stops here with the provider's `version` set and no package downloaded; its change flag comes from the catalog download, which changes whenever Apple updates any product. A full run goes on to the download and its size and digest checks.
-4. `AppleSoftwareUpdateProductDownloader` downloads every package the product lists, and its English .dist as `product.dist`, into `downloads/products/<product key>/`. Each package's size must match the catalog's `Size`, and the SHA-1 of its compressed xar table of contents must match `Digest`; that table of contents holds the checksum of every file in the package and is what Apple's signature covers. (`Digest` is not the SHA-1 of the whole file; the 27.0 `CLTools_Executables.pkg` confirmed this.) A package already present with the right size and digest is not downloaded again. Files the product no longer lists, and other products' folders, are removed. It sets `pathname` to `CLTools_Executables.pkg`, which `AppleGit` uses. With `DOWNLOAD_EXECUTABLES_ONLY` true, passed as `only_package_filename`, that is the only package downloaded: `AppleGit.pkg` sets it, because it unpacks nothing else and the other eight components were 181.5 MB of the 531.9 MB fetched for 27.0. `AppleCLTools.pkg` leaves it false, since `AppleSoftwareUpdateProductBuilder` needs every component. Each recipe has its own cache folder, so the next `AppleGit` run removes the components an earlier full download left there.
+4. `AppleSoftwareUpdateProductDownloader` downloads every package the product lists, and its English .dist as `product.dist`, into `downloads/products/<product key>/`. Each package's size must match the catalog's `Size`, and the SHA-1 of its compressed xar table of contents must match `Digest`; that table of contents holds the checksum of every file in the package and is what Apple's signature covers. (`Digest` is not the SHA-1 of the whole file; the 27.0 `CLTools_Executables.pkg` confirmed this.) A package already present with the right size and digest is not downloaded again. Files the product no longer lists, and other products' folders, are removed. It sets `pathname` to the tools package the provider matched, which `AppleGit` uses. With `DOWNLOAD_EXECUTABLES_ONLY` true, passed as `only_package_filename`, that is the only package downloaded: `AppleGit.pkg` sets it, because it unpacks nothing else and the other eight components were 181.5 MB of the 531.9 MB fetched for 27.0. `AppleCLTools.pkg` leaves it false, since `AppleSoftwareUpdateProductBuilder` needs every component. Each recipe has its own cache folder, so the next `AppleGit` run removes the components an earlier full download left there.
 
 `AppleCLTools.pkg` runs `AppleSoftwareUpdateProductBuilder`:
 
@@ -102,15 +103,16 @@ A test with placeholder components carrying the 27.0 .dist's package names and i
 
 `AppleCLTools.munki` runs `MunkiPkginfoMerger` with the provider's `additional_pkginfo`, then `MunkiImporter` on `%pkg_path%`. The pkginfo gets `minimum_os_version`, `maximum_os_version` and `supported_architectures` from the .dist, and receipts for all nine components, which are the receipts a Software Update install leaves. `AppleCLTools.install` runs `Installer` on `%pkg_path%`.
 
-To match `softwareupdate` across a fleet, make one override per Command Line Tools line, each with its own `MAJOR_VERSION` and the same `NAME`; Munki installs the highest version whose macOS range and architectures fit each Mac. On the 2026-10-22 catalog:
+To match `softwareupdate` across a fleet, make one override per Command Line Tools line, each with its own `MAJOR_VERSION` and the same `NAME`; Munki installs the highest version whose macOS range and architectures fit each Mac. On the 2026-12-17 catalog:
 
 | `MAJOR_VERSION` | Version | macOS | Architectures | Packages |
 | --- | --- | --- | --- | --- |
-| empty or `27` | 27.0.0.0.1788430756 | 26.6 to 27.99 | `arm64` | 9 |
+| empty or `27` | 27.3.0.0.1796019205 | 26.6 to 27.99 | `arm64` | 9 |
+| `26` | 26.6.0.0.1781586589 | 26.2 to 26.99 | `x86_64`, `arm64` | 9, tools in `CLTools_Executables_Universal.pkg` |
 | `16` | 16.4.0.0.1.1747106510 | 15.3 to 15.99 | `x86_64`, `arm64` | 9 |
 | `15` | 15.3.0.0.1.1708646388 | 14.0 to 15.3.99 | `x86_64`, `arm64` | 5 |
 
-Neither the macOS 27 nor the macOS 26 catalog has a line for macOS 26.0 to 26.5, so `softwareupdate` finds no Command Line Tools there either. Setting `NAME` to an existing item's name, such as `XcodeCLITools`, makes these pkginfos newer versions of it; a `nopkg` version left in the catalog stays the item on any macOS no line covers.
+The `26` line is the only one for Intel Macs on macOS 26, since 27.x is `arm64` only, and the only one for macOS 26.2 to 26.5. No line covers macOS 26.0 and 26.1, so `softwareupdate` finds no Command Line Tools there either. Setting `NAME` to an existing item's name, such as `XcodeCLITools`, makes these pkginfos newer versions of it; a `nopkg` version left in the catalog stays the item on any macOS no line covers.
 
 ## `AppleGit`
 
@@ -171,7 +173,8 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | `URLDownloader` (catalog) | the catalog does not download |
 | `AppleSoftwareUpdateCatalogProvider` | the catalog is not a readable plist, gzip-compressed or plain |
 | | a `.dist` fails to download or is not XML |
-| | no product carries `package_filename` with a version, `major_version` and `title_contains` that match |
+| | both or neither of `package_filename` and `package_regex` are set |
+| | no product carries `package_filename` (or a match for `package_regex`) with a version, `major_version` and `title_contains` that match |
 | `URLDownloader` (package), `AppleSoftwareUpdateProductDownloader` | a package or the .dist does not download, or a package's size or table-of-contents digest differs from the catalog |
 | `CodeSignatureVerifier` (package) | the package's signing chain is not Software Update, Apple Software Update Certification Authority, Apple Root CA |
 | `FlatPkgUnpacker`, `PkgPayloadUnpacker` | the package or its payload does not expand |

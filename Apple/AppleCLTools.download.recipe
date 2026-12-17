@@ -48,8 +48,8 @@
 			<dict>
 				<key>catalog_path</key>
 				<string>%pathname%</string>
-				<key>package_filename</key>
-				<string>CLTools_Executables.pkg</string>
+				<key>package_regex</key>
+				<string>CLTools_Executables(_Universal)?\.pkg</string>
 				<key>pkg_ref_id</key>
 				<string>com.apple.pkg.CLTools_Executables</string>
 				<key>title_contains</key>
@@ -68,7 +68,7 @@
 			<key>Arguments</key>
 			<dict>
 				<key>package_filename</key>
-				<string>CLTools_Executables.pkg</string>
+				<string>%package_filename%</string>
 				<key>only_package_filename</key>
 				<string>%DOWNLOAD_EXECUTABLES_ONLY%</string>
 			</dict>

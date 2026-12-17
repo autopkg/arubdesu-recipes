@@ -115,8 +115,10 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
     macOS installer (InstallAssistant.pkg) or the Command Line Tools (CLTools_Executables.pkg).
 
     The catalog is a file a URLDownloader step already fetched, so its ETag caching is a visible
-    recipe step. Each product carrying package_filename has its English .dist fetched for a
-    title, version and build. The version comes from the .dist's <auxinfo> BUILD and VERSION
+    recipe step. Each product carrying a package named package_filename, or whose name matches
+    package_regex, has its English .dist fetched for a title, version and build. A pattern is
+    for products whose package name varies: the Intel-capable Command Line Tools 26.x lines ship
+    CLTools_Executables_Universal.pkg where the others ship CLTools_Executables.pkg. The version comes from the .dist's <auxinfo> BUILD and VERSION
     keys, or from the pkg-ref named by pkg_ref_id. The winner is the highest version, not the
     newest post date: Apple posts updates for older macOS lines after newer ones, so the most
     recently posted installer is often not the newest macOS."""
@@ -130,8 +132,21 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             ),
         },
         "package_filename": {
-            "required": True,
-            "description": "Package file name to look for, e.g. InstallAssistant.pkg.",
+            "required": False,
+            "default": "",
+            "description": (
+                "Package file name to look for, e.g. InstallAssistant.pkg. Set this or "
+                "package_regex, not both."
+            ),
+        },
+        "package_regex": {
+            "required": False,
+            "default": "",
+            "description": (
+                "Regular expression the package's whole file name must match, e.g. "
+                "CLTools_Executables(_Universal)?\\.pkg, for products whose package name varies. "
+                "Set this or package_filename, not both."
+            ),
         },
         "major_version": {
             "required": False,
@@ -156,6 +171,9 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
     }
     output_variables = {
         "url": {"description": "URL of the package."},
+        "package_filename": {
+            "description": "File name of the package that matched, for the product downloader."
+        },
         "version": {"description": "Version of the chosen product."},
         "build": {"description": "Build from <auxinfo>; empty when pkg_ref_id supplied version."},
         "title": {"description": "Product title, with localized keys resolved."},
@@ -194,17 +212,23 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
     }
 
     def main(self) -> None:
+        package_filename = self.env.get("package_filename") or ""
+        package_regex = self.env.get("package_regex") or ""
+        if bool(package_filename) == bool(package_regex):
+            raise ProcessorError("Set exactly one of package_filename and package_regex.")
+        # What the log and errors call the package being looked for.
+        wanted = package_filename or f"a package matching {package_regex}"
+        pattern = re.compile(package_regex or re.escape(package_filename))
         catalog = self.read_catalog(self.env["catalog_path"])
-        package_filename = self.env["package_filename"]
         products = catalog.get("Products", {})
         candidates: List[Dict[str, Any]] = []
         for product_key, product in products.items():
-            # The first package in the product whose URL ends in package_filename, if any.
+            # The first package in the product whose URL file name matches, if any.
             package = next(
                 (
                     entry
                     for entry in product.get("Packages", [])
-                    if os.path.basename(urlparse(entry.get("URL", "")).path) == package_filename
+                    if pattern.fullmatch(os.path.basename(urlparse(entry.get("URL", "")).path))
                 ),
                 None,
             )
@@ -214,7 +238,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             candidate = self.describe(product_key, product, package, dist_url)
             if candidate:
                 candidates.append(candidate)
-        self.output(f"{len(candidates)} products in the catalog carry {package_filename}")
+        self.output(f"{len(candidates)} products in the catalog carry {wanted}")
         major_version = str(self.env.get("major_version") or "")
         title_contains = self.env.get("title_contains") or ""
         # Keep only the products that pass both optional filters.
@@ -226,7 +250,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         ]
         if not eligible:
             raise ProcessorError(
-                f"No product carries {package_filename} with major_version '{major_version}' "
+                f"No product carries {wanted} with major_version '{major_version}' "
                 f"and a title containing '{title_contains}'."
             )
         # Highest version first; the newer post date wins a tie.
@@ -288,6 +312,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         post_date = product.get("PostDate")
         return {
             "url": package["URL"],
+            "package_filename": os.path.basename(urlparse(package["URL"]).path),
             "version": version,
             "build": build,
             "title": title,
