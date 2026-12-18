@@ -120,6 +120,8 @@ To match `softwareupdate` across a fleet, make one override per Command Line Too
 | `16` | 16.4.0.0.1.1747106510 | 15.3 to 15.99 | `x86_64`, `arm64` | 9 |
 | `15` | 15.3.0.0.1.1708646388 | 14.0 to 15.3.99 | `x86_64`, `arm64` | 5 |
 
+All four were built and imported into one Munki repo on macOS 27.3 under AutoPkg 3.0.0, with versions `27.3`, `26.6`, `16.4` and `15.3`. The `26` line's `clang` is universal (`lipo -archs`: `x86_64 arm64`), so Intel Macs get working tools from it; no Intel Mac installed it. On macOS Sequoia 15.6.1, Munki 7.4.2 chose `16.4` from the four, installed all 9 receipts, and the next run saw it installed; `clang` (`clang-1700.0.13.5`) compiled and ran a test program. On a fresh macOS 27.3 Mac it chose `27.3`, and the installed tree matched the one Apple's Command Line Tools for Xcode 27.3 DMG installs, path for path and SHA-1 for SHA-1.
+
 The `26` line is the only one for Intel Macs on macOS 26, since 27.x is `arm64` only, and the only one for macOS 26.2 to 26.5. No line covers macOS 26.0 and 26.1, so `softwareupdate` finds no Command Line Tools there either. Setting `NAME` to an existing item's name, such as `XcodeCLITools`, makes these pkginfos newer versions of it; a `nopkg` version left in the catalog stays the item on any macOS no line covers.
 
 ## `AppleGit`
@@ -203,7 +205,9 @@ Each follows the `AppleCLTools` pattern: the provider matches the package by nam
 
 The content recipes choose by post date (`choose_by` `post_date`), because their versions do not order releases: the catalog still lists Motion Supplemental Content `041-98116`, posted 2019-10-23 with `hostArchitectures` `i386`, whose version `1.1.0.0.1.1191509119` is higher than the current `047-27207`'s `1.0.0.0.1.1769503355`. By version, the recipe imported the 2019 product. A Mac that still has the 2019 content's receipt will look to Munki as if it had a newer version than the current item; a Mac without either gets the current one.
 
-The Pro Video Formats .dist keeps its own logic in the built product: each of its two packages has an `active` condition (`canHasOtherCodecs`, `canHasProResRAWCodec`, `canHasMXFPlugins`), so the installer leaves out a part the Mac cannot use. The content products' `InstallationCheck()` always passes a command-line install such as Munki's.
+The Pro Video Formats .dist keeps its own logic in the built product: each of its two packages has an `active` condition (`canHasOtherCodecs`, `canHasProResRAWCodec`, `canHasMXFPlugins`), so the installer leaves out a part the Mac cannot use. The content products install only where their application is. Their `InstallationCheck()` passes any command-line install, but `VolumeCheck()` looks for the application by bundle identifier (`com.apple.FinalCut` or `com.apple.FinalCutApp` at 9.9 or later for the Final Cut Pro content, `com.apple.motionapp` or `com.apple.motionappApp` at 4.9 or later for Motion's). On a macOS 15.6.1 Mac without them, `installer` stops with "Cannot install on volume / because it is disabled", and Munki tries again on every run. In an override, set `update_for` to the Munki name of the application, so Munki offers the content only to Macs that have it.
+
+Tested on macOS Sequoia 15.6.1 through Munki 7.4.2: Pro Video Formats 3.2 installed its codec bundles, such as `AppleProResRAWCodec.bundle` and `DNXDecoder.bundle`, in `/Library/Video/Professional Video Workflow Plug-Ins`, and both receipts, and the next run saw it installed.
 
 ## Checks
 
