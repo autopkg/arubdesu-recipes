@@ -22,6 +22,8 @@
 			<string>Video</string>
 			<key>developer</key>
 			<string>Apple Inc.</string>
+			<key>description</key>
+			<string>Apple's Motion Supplemental Content: Motion templates, library content such as animated vector graphics, backgrounds and royalty-free still images, and sample media for Motion's help examples.</string>
 			<key>display_name</key>
 			<string>Motion Supplemental Content</string>
 			<key>name</key>
@@ -51,11 +53,9 @@
 			<key>Arguments</key>
 			<dict>
 				<key>Comment</key>
-				<string>Values from the provider go here, not in the pkginfo Input: AutoPkg substitutes Input before any processor runs, so %title% there stays literal.</string>
+				<string>version is set here, at run time, because AutoPkg substitutes Input before any processor runs: it is the pkg-ref version, since SU_VERS does not change with every release. The description is in the pkginfo Input, so an override can change it.</string>
 				<key>additional_pkginfo</key>
 				<dict>
-					<key>description</key>
-					<string>Apple's %title%: Motion templates, library content such as animated vector graphics, backgrounds and royalty-free still images, and sample media for Motion's help examples.</string>
 					<key>version</key>
 					<string>%version%</string>
 				</dict>
