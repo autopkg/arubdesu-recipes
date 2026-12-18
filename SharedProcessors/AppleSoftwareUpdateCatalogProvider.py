@@ -26,8 +26,10 @@ import os
 import plistlib
 import re
 import xml.etree.ElementTree as ElementTree
+import zlib
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
+from xml.parsers.expat import ExpatError
 
 # pyright: reportMissingImports=false
 from autopkglib import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error
@@ -521,7 +523,15 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             if catalog_bytes.startswith(GZIP_MAGIC):
                 catalog_bytes = gzip.decompress(catalog_bytes)
             return plistlib.loads(catalog_bytes)
-        except (OSError, plistlib.InvalidFileException, ValueError) as catalog_error:
+        # A truncated or corrupt copy raises EOFError or zlib.error from gzip and ExpatError from plistlib.
+        except (
+            OSError,
+            EOFError,
+            zlib.error,
+            ExpatError,
+            plistlib.InvalidFileException,
+            ValueError,
+        ) as catalog_error:
             raise ProcessorError(
                 f"Cannot read catalog {catalog_path}: {catalog_error}"
             ) from catalog_error
