@@ -191,13 +191,15 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
     """Finds the highest version of a package in an Apple software update catalog, such as a
     macOS installer (InstallAssistant.pkg) or the Command Line Tools (CLTools_Executables.pkg).
 
-    The provider fetches the catalog from catalog_url itself, keeping it and its ETag in RECIPE_CACHE_DIR/downloads so an unchanged catalog is not downloaded again; catalog_path reads a catalog already on disk instead. With report_new_selection set, it reports the chosen product only when its product key and version differ from what AppleSoftwareUpdateProductDownloader last recorded, so autopkg run --check stays quiet when Apple reposts the catalog without a new product. Each product carrying a package named package_filename, or whose name matches
-    package_regex, has its English .dist fetched for a title, version and build. A pattern is
-    for products whose package name varies: the Intel-capable Command Line Tools 26.x lines ship
-    CLTools_Executables_Universal.pkg where the others ship CLTools_Executables.pkg. The version comes from the .dist's <auxinfo> BUILD and VERSION
-    keys, or from the pkg-ref named by pkg_ref_id. By default the winner is the highest version, not the
-    newest post date: Apple posts updates for older macOS lines after newer ones, so the most
-    recently posted installer is often not the newest macOS."""
+    Each product carrying package_filename, or a package whose name matches package_regex, has
+    its English .dist fetched for a title, version and build. The version comes from the .dist's
+    <auxinfo> BUILD and VERSION keys, or from the pkg-ref named by pkg_ref_id. The winner is the
+    highest version, not the newest post date: Apple posts updates for older macOS lines after
+    newer ones, so the most recently posted installer is often not the newest macOS.
+
+    A pattern is for products whose package name varies: the Intel-capable Command Line Tools 26.x lines ship CLTools_Executables_Universal.pkg where the others ship CLTools_Executables.pkg. Without pkg_ref_id or an <auxinfo> version, the version is the .dist's SU_VERS, as for Safari. choose_by post_date picks the most recently posted product instead of the highest version, for products with one line whose versions do not order releases.
+
+    The provider fetches the catalog from catalog_url itself, keeping it and its ETag in RECIPE_CACHE_DIR/downloads so an unchanged catalog is not downloaded again; catalog_path reads a catalog already on disk instead. With report_new_selection set, it reports the chosen product only when its product key and version differ from what AppleSoftwareUpdateProductDownloader last recorded, so autopkg run --check stays quiet when Apple changes the catalog without a new product."""
 
     description = __doc__
     input_variables = {

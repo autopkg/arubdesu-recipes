@@ -72,19 +72,19 @@ def toc_sha1(path: str) -> str:
 
 class AppleSoftwareUpdateProductDownloader(URLGetter):
     """Downloads every package of the software update product AppleSoftwareUpdateCatalogProvider
-        chose, plus the product's English .dist, into one folder per product.
+    chose, plus the product's English .dist, into one folder per product.
 
-        Each package's size, and the SHA-1 of its xar table of contents, must match the catalog's
-        Size and Digest. A package already present with
-        the right size and digest is not downloaded again; files the product no longer lists, and
-        folders of other products under download_dir, are removed. Like URLDownloader, this
-        downloads during the check phase.
+    Each package's size, and the SHA-1 of its xar table of contents, must match the catalog's
+    Size and Digest. A package already present with
+    the right size and digest is not downloaded again; files the product no longer lists, and
+    folders of other products under download_dir, are removed. Like URLDownloader, this
+    downloads during the check phase.
 
-        It sets pathname to the package named package_filename, so a recipe that uses one component
-        keeps working. With only_package_filename set, that package is the only one downloaded: a
-        recipe unpacking one component has no use for the rest, which were 181.5 MB of 531.9 MB for the
-        Command Line Tools 27.0. Signatures are not checked here: AppleSoftwareUpdateProductBuilder
-        checks every component before it builds the product.
+    It sets pathname to the package named package_filename, so a recipe that uses one component
+    keeps working. With only_package_filename set, that package is the only one downloaded: a
+    recipe unpacking one component has no use for the rest, which were 181.5 MB of 531.9 MB for the
+    Command Line Tools 27.0. Signatures are not checked here: AppleSoftwareUpdateProductBuilder
+    checks every component before it builds the product.
 
     Once every package matches the catalog, the product key and version go into SELECTION_RECORD_FILENAME in RECIPE_CACHE_DIR, so the provider's report_new_selection stays quiet until Apple posts something else. A one-package download records it too: each recipe has its own cache, and the record says what that recipe needs is downloaded."""
 
