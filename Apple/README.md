@@ -1,6 +1,6 @@
 # Packages from Apple's software update catalog
 
-These recipes find packages in Apple's public software update catalog: the macOS installer (`InstallAssistant.pkg`), the Command Line Tools component package (`CLTools_Executables.pkg`), Safari for older macOS (`Safari<version><Codename>Auto.pkg`), and the Pro Video Formats and Final Cut Pro and Motion supplemental content products. From the latter, `AppleGit` packages Apple's own Git, with its keychain credential helper, so a Mac gets Git without the rest of the Command Line Tools.
+These recipes find packages in Apple's public software update catalog: the macOS installer (`InstallAssistant.pkg`), the Command Line Tools component package (`CLTools_Executables.pkg`), Safari for older macOS (`Safari<version><Codename>Auto.pkg`), and the Pro Video Formats and Final Cut Pro and Motion supplemental content products. From the Command Line Tools package, `AppleGit` packages Apple's own Git, with its keychain credential helper, so a Mac gets Git without the rest of the Command Line Tools.
 
 | Recipe | Identifier | What it does |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Control flow:
 | --- | --- |
 | `catalog_url` | the catalog to download, `%CATALOG_URL%` in the download recipes |
 | `catalog_path` | instead of `catalog_url`, a catalog already on disk |
-| `report_new_selection` | report the chosen product only when it differs from the last one downloaded; `AppleCLTools.download` sets it |
+| `report_new_selection` | report the chosen product only when it differs from the last one downloaded; every download recipe sets it except `MacOSInstallAssistant.download`, whose package `URLDownloader` reports a change itself |
 | `package_filename` | `InstallAssistant.pkg` or `CLTools_Executables.pkg` |
 | `package_regex` | instead of `package_filename`, a regular expression the whole file name must match, e.g. `CLTools_Executables(_Universal)?\.pkg` |
 | `major_version` | first version component to keep, e.g. `26`; empty keeps all |
@@ -61,7 +61,7 @@ Control flow:
 | `pkg_ref_id` | take the version from this `pkg-ref` instead of `<auxinfo>` |
 | `include_betas` | also consider betas; false by default |
 | `choose_by` | `version` (the default) or `post_date`; the Final Cut Pro and Motion content recipes use `post_date` |
-| `require_os_range` | fail unless the chosen product has both a macOS minimum and maximum; the Safari recipes set it |
+| `require_os_range` | fail unless the chosen product has both a macOS minimum and maximum; `AppleSafari.download` sets it |
 
 Outputs: `apple_software_update_catalog_provider_summary_result` (with `report_new_selection`, when the product is new), `url`, `package_filename` (the file name that matched, which the product downloader is given), `version`, `display_version` (the `.dist`'s `SU_VERS`, the short version Software Update shows, such as `27.3` where `version` is `27.3.0.0.1796019205`; `version` when there is no `SU_VERS`), `build` (empty when `pkg_ref_id` supplied the version), `title`, `product_key`, `post_date`, `package_size`, `dist_url`, `minimum_os_version` (the `min` of the .dist's `<allowed-os-versions>`), `maximum_os_version` (its exclusive `before` turned into an inclusive bound for Munki: 28.0 becomes 27.99, 15.4 becomes 15.3.99; a .dist without `<allowed-os-versions>`, such as Safari's, gives both bounds through the functions its `<installation-check>` and `<volume-check>` name, and only their comparisons of `system.version.ProductVersion`, or of a variable set from `my.target.systemVersion`, against a literal are read: `compareVersions(system.version.ProductVersion, '26.4') < 0` is a minimum of 26.4, `... '26.9') > 0` a maximum of 26.9, and a bound with more than one value is left empty), `host_architectures` (the .dist's `hostArchitectures`, comma separated; Command Line Tools .dist files carry it, installer .dist files do not), `product_packages` (every package in the product, with its URL, size and digest), and `additional_pkginfo` (those bounds and architectures as Munki pkginfo keys, for `MunkiPkginfoMerger`).
 
@@ -187,7 +187,7 @@ There is no `.pkg`, `.munki` or `.install` recipe, because a package built from 
 - Apple's .dist beside the component, or a package holding only the Distribution with the component outside it, finds no software to install.
 - `softwareupdate --install Safari27.3SequoiaAuto-27.3` installed it in 8 seconds. The label is the package name without `.pkg`, a hyphen and `SU_VERS`; the other labels in the table follow that pattern but were not checked.
 
-So the way to deploy these is Software Update itself, for example a Munki `nopkg` item whose `postinstall_script` runs `softwareupdate --install` with that label, with an `installs` item for `/Applications/Safari.app` compared on `CFBundleVersion` (after the install above, Munki saw such an item as installed). The short version cannot be the check: Safari 27.3 for Tahoe and for Sequoia both have `CFBundleShortVersionString` 27.3. The `CFBundleVersion` is in the downloaded package: expand it, extract its payload, and read `System/Applications/Safari.app/Contents/Info.plist` from the disk image in `Library/Apple/Safari/Cryptex/`, which `Versioner` can read through. AutoPkg's `MunkiImporter` imports only packages, so such an item needs its own processor or a pkginfo kept by hand.
+So the way to deploy these is Software Update itself, for example a Munki `nopkg` item whose `postinstall_script` runs `softwareupdate --install` with that label, with an `installs` item for `/Applications/Safari.app` compared on `CFBundleVersion` (after the install above, Munki saw such an item as installed). The short version cannot be the check: Safari 27.3 for Tahoe and for Sequoia both have `CFBundleShortVersionString` 27.3. The `CFBundleVersion` is in the downloaded package: expand it, extract its payload, and read `System/Applications/Safari.app/Contents/Info.plist` from the disk image in `Library/Apple/Safari/Cryptex/`, which `Versioner` can read through. The image is named after the release (`142-28919-025.dmg` for Safari 27.3 for Sequoia), so find it by pattern, for example with `FileFinder` and `Library/Apple/Safari/Cryptex/*.dmg`. AutoPkg's `MunkiImporter` imports only packages, so such an item needs its own processor or a pkginfo kept by hand.
 
 Older lines are in the catalog too. `Monterey` (17.6, `062-47822`, 12.5 to 12.9) and `BigSur` (16.6.1, `042-27539`, 11.6 to 11.9) download, and carry a plain `Applications/Safari.app` rather than a cryptex image. `Catalina`, `Mojave` and `HighSierra` (15.6.1, 14.1.2 and 13.1.2) stop at the provider: their checks give two different minimums (`10.15` and `10.15.7` for Catalina), so with `require_os_range` the run ends rather than guess, and their .dist names `i386` as the host architecture.
 

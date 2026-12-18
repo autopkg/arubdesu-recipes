@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Finds the highest-versioned Final Cut Pro supplemental content product (FCPContent.pkg, about 800 MB) in Apple's software update catalog and downloads every package it lists, plus Apple's .dist for the product, checking each package's size and digest against the catalog. Its version is the pkg-ref version, such as 1.0.0.0.1.1769503355, because SU_VERS is 1.0 for every release. The signatures are checked by the child recipe that builds the package.</string>
+	<string>Finds the most recently posted Final Cut Pro supplemental content product (FCPContent.pkg, about 800 MB) in Apple's software update catalog and downloads every package it lists, plus Apple's .dist for the product, checking each package's size and digest against the catalog. Its version is the pkg-ref version, such as 1.0.0.0.1.1769503355, because SU_VERS is 1.0 for every release. The signatures are checked by the child recipe that builds the package.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.applefinalcutprocontent.download</string>
 	<key>Input</key>
