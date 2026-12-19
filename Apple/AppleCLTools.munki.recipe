@@ -24,10 +24,10 @@
 			</array>
 			<key>category</key>
 			<string>Development</string>
-			<key>description</key>
-			<string>Apple's %title%: clang, git, make, the macOS SDKs and the other developer tools in /Library/Developer/CommandLineTools, built from the same component packages and install logic softwareupdate uses. If you use Xcode, these tools are also embedded within the Xcode IDE.</string>
 			<key>developer</key>
 			<string>Apple Inc.</string>
+			<key>description</key>
+			<string>Apple's Command Line Tools for Xcode: clang, git, make, the macOS SDKs and the other developer tools in /Library/Developer/CommandLineTools, built from the same component packages and install logic softwareupdate uses. If you use Xcode, these tools are also embedded within the Xcode IDE.</string>
 			<key>display_name</key>
 			<string>Xcode Command Line Tools</string>
 			<key>name</key>
@@ -49,6 +49,20 @@
 			<dict>
 				<key>Comment</key>
 				<string>additional_pkginfo comes from AppleSoftwareUpdateCatalogProvider: minimum_os_version, maximum_os_version and supported_architectures from the product's .dist.</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>version is set here, at run time, because AutoPkg substitutes Input before any processor runs: it is the short SU_VERS (27.3), not the pkg-ref version (27.3.0.0.1796019205). The description is in the pkginfo Input, so an override can change it.</string>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>version</key>
+					<string>%display_version%</string>
+				</dict>
 			</dict>
 		</dict>
 		<dict>

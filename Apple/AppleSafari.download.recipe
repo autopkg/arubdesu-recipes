@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Finds the highest Safari release in Apple's software update catalog for one older macOS line, named by SAFARI_MACOS as in the package name (Safari27.3TahoeAuto.pkg), and downloads its package and Apple's .dist for the product, checking the package's size and digest against the catalog, and --check reports a new Safari for the line. On 2026-12-17 the catalog carried Tahoe and Sequoia (Safari 27.3), Sonoma (26.6.1) and Ventura (18.6). The product's .dist must give a macOS range, or the run stops. A package rebuilt from it cannot install with System Integrity Protection on, because the payload goes to /Library/Apple; deploy it with softwareupdate --install, as the README describes.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.applesafari.download</string>
+	<key>Input</key>
+	<dict>
+		<key>CATALOG_URL</key>
+		<string>https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz</string>
+		<key>NAME</key>
+		<string>AppleSafari</string>
+		<key>SAFARI_MACOS</key>
+		<string>Tahoe</string>
+		<key>Comment</key>
+		<string>SAFARI_MACOS is the macOS codename in the package name: Tahoe, Sequoia, Sonoma or Ventura. Give each line its own override, so each has its own cache folder and selection record.</string>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSoftwareUpdateCatalogProvider</string>
+			<key>Arguments</key>
+			<dict>
+				<key>catalog_url</key>
+				<string>%CATALOG_URL%</string>
+				<key>package_regex</key>
+				<string>Safari[0-9.]+%SAFARI_MACOS%Auto\.pkg</string>
+				<key>title_contains</key>
+				<string>Safari</string>
+				<key>require_os_range</key>
+				<true/>
+				<key>report_new_selection</key>
+				<true/>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSoftwareUpdateProductDownloader</string>
+			<key>Arguments</key>
+			<dict>
+				<key>package_filename</key>
+				<string>%package_filename%</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

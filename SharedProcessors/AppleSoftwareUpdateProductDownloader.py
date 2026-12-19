@@ -18,6 +18,7 @@
 
 import hashlib
 import os
+import plistlib
 import shutil
 import struct
 from typing import Any, Dict, List
@@ -33,6 +34,10 @@ from autopkglib.URLGetter import (  # ty: ignore[unresolved-import]  # pylint: d
 __all__ = ["AppleSoftwareUpdateProductDownloader"]
 
 DIST_FILENAME = "product.dist"
+# curl --speed-time: seconds a transfer may stall before curl gives up.
+STALL_SECONDS = "30"
+# In RECIPE_CACHE_DIR: the product key and version last downloaded, which AppleSoftwareUpdateCatalogProvider compares against to report only a new product.
+SELECTION_RECORD_FILENAME = "apple_software_update_selection.plist"
 # A xar header: magic, header size, version, compressed and uncompressed table-of-contents
 # lengths, checksum algorithm.
 XAR_HEADER = struct.Struct(">4sHHQQI")
@@ -74,20 +79,26 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
     Each package's size, and the SHA-1 of its xar table of contents, must match the catalog's
     Size and Digest. A package already present with
     the right size and digest is not downloaded again; files the product no longer lists, and
-    folders of other products under download_dir, are removed. Like URLDownloader, this
-    downloads during the check phase.
+    folders of other products under download_dir, are removed. The download recipes run it
+    after EndOfCheckPhase, so a --check downloads no packages.
 
     It sets pathname to the package named package_filename, so a recipe that uses one component
     keeps working. With only_package_filename set, that package is the only one downloaded: a
     recipe unpacking one component has no use for the rest, which were 181.5 MB of 531.9 MB for the
     Command Line Tools 27.0. Signatures are not checked here: AppleSoftwareUpdateProductBuilder
-    checks every component before it builds the product."""
+    checks every component before it builds the product.
+
+    Once every package matches the catalog, the product key and version go into SELECTION_RECORD_FILENAME in RECIPE_CACHE_DIR, so the provider's report_new_selection stays quiet until Apple posts something else. A one-package download records it too: each recipe has its own cache, and the record says what that recipe needs is downloaded."""
 
     description = __doc__
     input_variables = {
         "product_packages": {
             "required": True,
             "description": "Package list from AppleSoftwareUpdateCatalogProvider.",
+        },
+        "version": {
+            "required": True,
+            "description": "Version of the product, from the provider; recorded with product_key.",
         },
         "product_key": {
             "required": True,
@@ -128,9 +139,14 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
         )
         product_dir = os.path.join(download_dir, self.env["product_key"])
         os.makedirs(product_dir, exist_ok=True)
+        record_path = os.path.join(self.env["RECIPE_CACHE_DIR"], SELECTION_RECORD_FILENAME)
         for name in os.listdir(download_dir):
             other = os.path.join(download_dir, name)
             if name != self.env["product_key"] and os.path.isdir(other):
+                # The record goes with the earlier product, so a failed download leaves no record
+                # of a product that is no longer on disk, and a check reports it if it returns.
+                if os.path.exists(record_path):
+                    os.unlink(record_path)
                 self.output(f"Removing {other}, an earlier product")
                 shutil.rmtree(other)
         packages: List[Dict[str, Any]] = self.env["product_packages"]
@@ -166,6 +182,11 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
         pathname = os.path.join(product_dir, self.env["package_filename"])
         if not os.path.isfile(pathname):
             raise ProcessorError(f"The product has no {self.env['package_filename']}.")
+        # Written aside and renamed, so an interrupted run never leaves a truncated record.
+        selection = {"product_key": self.env["product_key"], "version": self.env["version"]}
+        with open(f"{record_path}.download", "wb") as record:
+            plistlib.dump(selection, record)
+        os.replace(f"{record_path}.download", record_path)
         self.env["product_dir"] = product_dir
         self.env["product_dist_path"] = dist_path
         self.env["pathname"] = pathname
@@ -182,6 +203,8 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
         temporary = f"{path}.download"
         curl_cmd = self.prepare_curl_cmd()
         curl_cmd.append("--fail")
+        # As URLDownloader does: give up on a transfer that sends nothing for 30 seconds.
+        curl_cmd.extend(["--speed-time", STALL_SECONDS])
         self.add_curl_common_opts(curl_cmd)
         curl_cmd.extend([url, "-o", temporary])
         self.output(f"Downloading {url}")
