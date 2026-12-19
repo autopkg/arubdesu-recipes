@@ -22,6 +22,7 @@
 """See docstring for AppleSoftwareUpdateCatalogProvider class"""
 
 import gzip
+import math
 import os
 import plistlib
 import re
@@ -43,8 +44,12 @@ from autopkglib.URLGetter import (  # ty: ignore[unresolved-import]  # pylint: d
 __all__ = ["AppleSoftwareUpdateCatalogProvider"]
 
 GZIP_MAGIC = b"\x1f\x8b"
-# catalog_url downloads into RECIPE_CACHE_DIR/downloads under this name, with its ETag beside it.
+# curl --speed-time: seconds a transfer may stall before curl gives up.
+STALL_SECONDS = "30"
+# catalog_url downloads into RECIPE_CACHE_DIR/downloads under this name, with a plist beside it
+# holding the URL it came from and the server's ETag and Last-Modified.
 CATALOG_FILENAME = "software-update-catalog.sucatalog.gz"
+CATALOG_INFO_SUFFIX = ".info.plist"
 # In RECIPE_CACHE_DIR: the product key and version AppleSoftwareUpdateProductDownloader last downloaded.
 SELECTION_RECORD_FILENAME = "apple_software_update_selection.plist"
 # A .dist's <strings language="English"> block holds .strings lines: "SU_TITLE" = "Command ...";
@@ -62,6 +67,12 @@ OS_COMPARISON = re.compile(
 )
 # VolumeCheck() reads the target's version into a variable: var v = (my.target.systemVersion || ...
 SYSTEM_VERSION_VARIABLE = re.compile(r"var\s+(?P<name>\w+)\s*=\s*\(?\s*my\.target\.systemVersion\b")
+# A macOS installer .dist's installCheck() lists the Macs it runs on, an empty list allowing none:
+# var supportedBoardIDs = []; var supportedDeviceIDs = ['J316cAP', 'J804AP', ...];
+SUPPORTED_HARDWARE_LIST = re.compile(
+    r"var\s+supported(?:Board|Device)IDs\s*=\s*\[(?P<entries>[^\]]*)\]"
+)
+QUOTED_STRING = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 
 def truthy(value: Any, default: bool = False) -> bool:
@@ -134,9 +145,11 @@ def dist_maximum_os(dist_root: ElementTree.Element) -> str:
 
 def script_function_body(script: str, name: str) -> str:
     """The text between the braces of JavaScript function name, or empty when it isn't there."""
-    match = re.search(r"function\s+" + re.escape(name) + r"\s*\([^)]*\)\s*\{", script)
-    if not match:
+    # A later declaration of the same function replaces an earlier one, as in JavaScript.
+    matches = list(re.finditer(r"function\s+" + re.escape(name) + r"\s*\([^)]*\)\s*\{", script))
+    if not matches:
         return ""
+    match = matches[-1]
     depth, start = 1, match.end()
     for index in range(start, len(script)):
         if script[index] == "{":
@@ -167,7 +180,7 @@ def dist_script_os_bounds(
     maximums: Set[str] = set()
     for name in filter(None, names):
         body = script_function_body(script, name)
-        subjects = {"system.version"} | {
+        subjects = {"system.version", "my.target.systemVersion"} | {
             match["name"] for match in SYSTEM_VERSION_VARIABLE.finditer(body)
         }
         for match in OS_COMPARISON.finditer(body):
@@ -187,6 +200,17 @@ def dist_host_architectures(dist_root: ElementTree.Element) -> str:
     return options.get("hostArchitectures", "") if options is not None else ""
 
 
+def dist_supported_hardware(dist_root: ElementTree.Element) -> float:
+    """How many IDs the .dist's supportedBoardIDs and supportedDeviceIDs lists name, or infinity
+    for a .dist without either list, which no hardware check limits."""
+    script = "\n".join(element.text or "" for element in dist_root.iter("script"))
+    lists = SUPPORTED_HARDWARE_LIST.findall(script)
+    if not lists:
+        return math.inf
+    # One count of quoted IDs per list, summed.
+    return sum(len(QUOTED_STRING.findall(entries)) for entries in lists)
+
+
 class AppleSoftwareUpdateCatalogProvider(URLGetter):
     """Finds the highest version of a package in an Apple software update catalog, such as a
     macOS installer (InstallAssistant.pkg) or the Command Line Tools (CLTools_Executables.pkg).
@@ -199,7 +223,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
 
     A pattern is for products whose package name varies: the Intel-capable Command Line Tools 26.x lines ship CLTools_Executables_Universal.pkg where the others ship CLTools_Executables.pkg. Without pkg_ref_id or an <auxinfo> version, the version is the .dist's SU_VERS, as for Safari. choose_by post_date picks the most recently posted product instead of the highest version, for products with one line whose versions do not order releases.
 
-    The provider fetches the catalog from catalog_url itself, keeping it and its ETag in RECIPE_CACHE_DIR/downloads so an unchanged catalog is not downloaded again; catalog_path reads a catalog already on disk instead. With report_new_selection set, it reports the chosen product only when its product key and version differ from what AppleSoftwareUpdateProductDownloader last recorded, so autopkg run --check stays quiet when Apple changes the catalog without a new product."""
+    The provider fetches the catalog from catalog_url itself, keeping it in RECIPE_CACHE_DIR/downloads with the URL it came from and the server's ETag and Last-Modified, so an unchanged catalog is not downloaded again and a changed catalog_url is downloaded in full; catalog_path reads a catalog already on disk instead. With report_new_selection set, it reports the chosen product only when its product key and version differ from what AppleSoftwareUpdateProductDownloader last recorded, so autopkg run --check stays quiet when Apple changes the catalog without a new product."""
 
     description = __doc__
     input_variables = {
@@ -278,10 +302,11 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "required": False,
             "default": "version",
             "description": (
-                "version picks the highest version, the newer post date breaking a tie; post_date "
-                "picks the most recently posted, for products with one line whose versions do not "
-                "order releases, such as the Motion content, whose 2019 product's pkg-ref version "
-                "sorts above the current one's."
+                "version picks the highest version, breaking a tie by the build whose .dist "
+                "allows the most Macs and then the newer post date; post_date picks the most "
+                "recently posted, for products with one line whose versions do not order "
+                "releases, such as the Motion content, whose 2019 product's pkg-ref version sorts "
+                "above the current one's."
             ),
         },
         "pkg_ref_id": {
@@ -354,6 +379,8 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
     }
 
     def main(self) -> None:
+        # A summary from an earlier step in the same run is not this run's report.
+        self.env.pop("apple_software_update_catalog_provider_summary_result", None)
         package_filename = self.env.get("package_filename") or ""
         package_regex = self.env.get("package_regex") or ""
         if bool(package_filename) == bool(package_regex):
@@ -363,7 +390,12 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             raise ProcessorError(f"choose_by is '{choose_by}'; it must be version or post_date.")
         # What the log and errors call the package being looked for.
         wanted = package_filename or f"a package matching {package_regex}"
-        pattern = re.compile(package_regex or re.escape(package_filename))
+        try:
+            pattern = re.compile(package_regex or re.escape(package_filename))
+        except re.error as regex_error:
+            raise ProcessorError(
+                f"package_regex {package_regex!r} is not a valid regular expression: {regex_error}"
+            ) from regex_error
         catalog_url = self.env.get("catalog_url") or ""
         catalog_path = self.env.get("catalog_path") or ""
         if bool(catalog_url) == bool(catalog_path):
@@ -414,15 +446,19 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         if choose_by == "post_date":
             winner = max(eligible, key=lambda candidate: candidate["post_date"])
         else:
-            # Highest version first; the newer post date wins a tie.
+            # Highest version first. In a tie the build for the most Macs wins, since Apple posts
+            # builds for a few new models later at the same version; then the newer post date.
             winner = max(
                 eligible,
                 key=lambda candidate: (
                     APLooseVersion(candidate["version"]),
+                    candidate["supported_hardware"],
                     candidate["post_date"],
                 ),
             )
+        # Selection-only values, not outputs.
         winner.pop("beta")
+        winner.pop("supported_hardware")
         if truthy(self.env.get("require_os_range")) and not (
             winner["minimum_os_version"] and winner["maximum_os_version"]
         ):
@@ -453,7 +489,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         try:
             with open(record_path, "rb") as record_file:
                 record = plistlib.load(record_file)
-        except (OSError, plistlib.InvalidFileException, ValueError):
+        except (OSError, ExpatError, plistlib.InvalidFileException, ValueError, AttributeError):
             record = {}
         selection = {key: winner[key] for key in ("product_key", "version")}
         if isinstance(record, dict) and all(record.get(key) == selection[key] for key in selection):
@@ -467,54 +503,98 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
 
     def fetch_catalog(self, catalog_url: str) -> Dict[str, Any]:
         """
-        Downloads the catalog into RECIPE_CACHE_DIR/downloads and reads it. When the cached copy is there, curl sends its saved ETag and its time as If-Modified-Since, as URLDownloader does: swscan.apple.com answers a matching If-None-Match with a full 200 and honors only If-Modified-Since.
+        Downloads the catalog into RECIPE_CACHE_DIR/downloads and reads it. The URL it came from and the server's ETag and Last-Modified are kept beside it, and sent back as If-None-Match and If-Modified-Since only when the cached copy came from the same URL: swscan.apple.com answers a matching If-None-Match with a full 200 and honors only If-Modified-Since.
 
-        On a 304 the cached copy is read; if that fails, it is fetched again without either. A download goes to a temporary name and replaces the cached copy only once curl finishes, so an interrupted run leaves the last good catalog.
+        On a 304 the cached copy is read; if that fails, it is fetched again without either. A download goes to a temporary name and replaces the cached copy only once it reads as a catalog, so an interrupted run or a bad response leaves the last good catalog.
         """
         downloads = os.path.join(self.env["RECIPE_CACHE_DIR"], "downloads")
         os.makedirs(downloads, exist_ok=True)
         path = os.path.join(downloads, CATALOG_FILENAME)
-        etag_path = f"{path}.etag"
-        cached = os.path.isfile(path) and os.path.getsize(path) > 0
-        if self.fetch_catalog_file(catalog_url, path, etag_path, cached):
-            return self.read_catalog(path)
+        info_path = f"{path}{CATALOG_INFO_SUFFIX}"
+        validators = self.cached_validators(catalog_url, path, info_path)
+        catalog = self.fetch_catalog_file(catalog_url, path, info_path, validators)
+        if catalog is not None:
+            return catalog
         self.output(f"{catalog_url} is unchanged; using {path}")
         try:
             return self.read_catalog(path)
         except ProcessorError as cached_error:
             self.output(f"{cached_error}; downloading it again")
-        self.fetch_catalog_file(catalog_url, path, etag_path, False)
-        return self.read_catalog(path)
+        catalog = self.fetch_catalog_file(catalog_url, path, info_path, {})
+        if catalog is None:
+            raise ProcessorError(f"{catalog_url} answered 304 to a request without conditions.")
+        return catalog
 
-    def fetch_catalog_file(self, url: str, path: str, etag_path: str, cached: bool) -> bool:
-        """True when curl downloaded the catalog into path, False on a 304."""
-        temporary, temporary_etag = f"{path}.download", f"{etag_path}.download"
-        curl_cmd = self.prepare_curl_cmd()
+    def cached_validators(self, catalog_url: str, path: str, info_path: str) -> Dict[str, str]:
+        """If-None-Match and If-Modified-Since for the cached copy, or none when it is missing or
+        came from another URL."""
+        if not os.path.isfile(path) or not os.path.getsize(path):
+            return {}
+        try:
+            with open(info_path, "rb") as info_file:
+                info = plistlib.load(info_file)
+        except (OSError, ExpatError, plistlib.InvalidFileException, ValueError, AttributeError):
+            return {}
+        if not isinstance(info, dict) or info.get("url") != catalog_url:
+            self.output(f"The cached catalog is not from {catalog_url}; downloading it in full")
+            return {}
+        # Dict comprehension: only the validators the server sent last time.
+        return {
+            header: str(info[key])
+            for header, key in (("If-None-Match", "etag"), ("If-Modified-Since", "last_modified"))
+            if info.get(key)
+        }
+
+    def fetch_catalog_file(
+        self, url: str, path: str, info_path: str, validators: Dict[str, str]
+    ) -> Optional[Dict[str, Any]]:
+        """The catalog curl downloaded into path, or None on a 304."""
+        temporary, header_path, temporary_info = (
+            f"{path}.download",
+            f"{path}.headers",
+            f"{info_path}.download",
+        )
+        # Without --compressed: swscan sends Content-Encoding: x-gzip, which curl would decode and
+        # store as about 7 MB of XML under the .gz name. read_catalog decompresses it instead.
+        curl_cmd = [argument for argument in self.prepare_curl_cmd() if argument != "--compressed"]
         curl_cmd.append("--fail")
+        # As URLDownloader does: give up on a transfer that sends nothing for 30 seconds.
+        curl_cmd.extend(["--speed-time", STALL_SECONDS])
         self.add_curl_common_opts(curl_cmd)
-        if cached:
-            if os.path.isfile(etag_path):
-                curl_cmd.extend(["--etag-compare", etag_path])
-            curl_cmd.extend(["-z", path])
-        # --remote-time gives the file the server's Last-Modified, which -z sends back next run.
-        curl_cmd.extend(["--remote-time", "--etag-save", temporary_etag])
-        curl_cmd.extend(["--write-out", "%{http_code}", url, "-o", temporary])
+        # Headers rather than curl's -z, which also discards a 200 whose Last-Modified is not
+        # newer than the cached file.
+        self.add_curl_headers(curl_cmd, validators)
+        curl_cmd.extend(["--dump-header", header_path, "--write-out", "%{http_code}"])
+        curl_cmd.extend([url, "-o", temporary])
         self.output(f"Downloading {url}")
         try:
             status = str(self.download_with_curl(curl_cmd, text=True)).strip()
             if status == "304":
-                return False
+                # Only a conditional request can mean the cached copy, which may be another URL's.
+                if not validators:
+                    raise ProcessorError(f"{url} answered 304 to a request without conditions.")
+                return None
             if not os.path.isfile(temporary):
                 raise ProcessorError(f"curl reported HTTP {status} for {url} but wrote nothing.")
+            catalog = self.read_catalog(temporary)
+            with open(header_path, encoding="utf-8", errors="replace") as header_file:
+                headers = self.parse_headers(header_file.read())
+            info = {
+                "url": url,
+                "etag": headers.get("etag") or "",
+                "last_modified": headers.get("last-modified") or "",
+            }
+            with open(temporary_info, "wb") as info_file:
+                plistlib.dump(info, info_file)
+            # The old info goes first, so an interruption between the renames leaves a catalog
+            # with no info, downloaded in full next run, never one with another URL's validators.
+            if os.path.exists(info_path):
+                os.unlink(info_path)
             os.replace(temporary, path)
-            # A server that sends no ETag leaves an empty file; drop the old one rather than compare against it.
-            if os.path.isfile(temporary_etag) and os.path.getsize(temporary_etag):
-                os.replace(temporary_etag, etag_path)
-            elif os.path.exists(etag_path):
-                os.unlink(etag_path)
-            return True
+            os.replace(temporary_info, info_path)
+            return catalog
         finally:
-            for leftover in (temporary, temporary_etag):
+            for leftover in (temporary, header_path, temporary_info):
                 if os.path.exists(leftover):
                     os.unlink(leftover)
 
@@ -524,8 +604,9 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
                 catalog_bytes = catalog_file.read()
             if catalog_bytes.startswith(GZIP_MAGIC):
                 catalog_bytes = gzip.decompress(catalog_bytes)
-            return plistlib.loads(catalog_bytes)
+            catalog = plistlib.loads(catalog_bytes)
         # A truncated or corrupt copy raises EOFError or zlib.error from gzip and ExpatError from plistlib.
+        # plistlib raises AttributeError for a <date> it cannot parse.
         except (
             OSError,
             EOFError,
@@ -533,10 +614,17 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             ExpatError,
             plistlib.InvalidFileException,
             ValueError,
+            AttributeError,
         ) as catalog_error:
             raise ProcessorError(
                 f"Cannot read catalog {catalog_path}: {catalog_error}"
             ) from catalog_error
+        # An XML error page or a .dist can read as a plist but has no Products dictionary.
+        if not isinstance(catalog, dict) or not isinstance(catalog.get("Products"), dict):
+            raise ProcessorError(
+                f"Cannot read catalog {catalog_path}: it has no Products dictionary"
+            )
+        return catalog
 
     def describe(
         self, product_key: str, product: Dict[str, Any], package: Dict[str, Any], dist_url: str
@@ -544,6 +632,8 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         """Output values for one product, or None when its .dist names no version."""
         curl_cmd = self.prepare_curl_cmd()
         curl_cmd.append("--fail")
+        # As URLDownloader does: give up on a transfer that sends nothing for 30 seconds.
+        curl_cmd.extend(["--speed-time", STALL_SECONDS])
         self.add_curl_common_opts(curl_cmd)
         curl_cmd.append(dist_url)
         dist_text = self.download_with_curl(curl_cmd, text=True)
@@ -583,6 +673,7 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
             "title": title,
             "product_key": product_key,
             "beta": bool(BETA_WORD.search(title) or BETA_WORD.search(strings.get("SU_VERS", ""))),
+            "supported_hardware": dist_supported_hardware(dist_root),
             "post_date": post_date.isoformat() if post_date else "",
             "package_size": int(package.get("Size", 0)),
             "dist_url": dist_url,
