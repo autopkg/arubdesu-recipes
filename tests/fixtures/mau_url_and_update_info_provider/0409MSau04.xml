@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Shaped like Microsoft AutoUpdate's feed, with example.com locations. The processor reads the last item. -->
+<plist version="1.0">
+<array>
+	<dict>
+		<key>Date</key>
+		<date>2026-10-01T17:00:00Z</date>
+		<key>Location</key>
+		<string>https://officecdn.example.com/pr/mau/Microsoft_AutoUpdate_4.80.26100100_Updater.pkg</string>
+		<key>Max OS</key>
+		<integer>0</integer>
+		<key>Min OS</key>
+		<string>0x10F</string>
+		<key>Payload</key>
+		<string>Microsoft_AutoUpdate_4.80.26100100_Updater.pkg</string>
+		<key>Short Description</key>
+		<string>Previous AutoUpdate release.</string>
+		<key>Title</key>
+		<string>Microsoft AutoUpdate 4.80</string>
+		<key>Update Version</key>
+		<string>4.80.26100100</string>
+	</dict>
+	<dict>
+		<key>Date</key>
+		<date>2026-12-01T17:00:00Z</date>
+		<key>Location</key>
+		<string>https://officecdn.example.com/pr/mau/Microsoft_AutoUpdate_4.81.26120100_Updater.pkg</string>
+		<key>Max OS</key>
+		<integer>0</integer>
+		<key>Min OS</key>
+		<integer>4184</integer>
+		<key>Payload</key>
+		<string>Microsoft_AutoUpdate_4.81.26120100_Updater.pkg</string>
+		<key>Short Description</key>
+		<string>Fixes and performance improvements.</string>
+		<key>Title</key>
+		<string>Microsoft AutoUpdate 4.81</string>
+		<key>Update Version</key>
+		<string>4.81.26120100</string>
+		<key>UpdateBaseSearchPath</key>
+		<string>/Library/Application Support/Microsoft/MAU2.0/Microsoft AutoUpdate.app</string>
+	</dict>
+</array>
+</plist>

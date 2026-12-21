@@ -26,9 +26,9 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 # pyright: reportMissingImports=false
-import autopkglib.github  # ty: ignore[unresolved-import]  # pylint: disable=import-error
+import autopkglib.github  # ty: ignore[import-not-found]  # pylint: disable=import-error
 import yaml
-from autopkglib import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error
+from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
     APLooseVersion,
     Processor,
     ProcessorError,

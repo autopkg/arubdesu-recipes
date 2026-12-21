@@ -20,7 +20,7 @@ import subprocess
 from typing import Any, Dict
 
 # pyright: reportMissingImports=false
-from autopkglib import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error
+from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
     Processor,
     ProcessorError,
 )

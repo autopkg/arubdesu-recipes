@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<installer-gui-script minSpecVersion="1">
+    <options hostArchitectures="x86_64,arm64" customize="never"/>
+    <title>SU_TITLE</title>
+    <script/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version before="12.0" min="11.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <license mime-type="text/rtf" language="English">(trimmed)</license>
+    <tags>
+        <tag>DTCommandLineTools</tag>
+        <tag>com.apple.dt.commandlinetools</tag>
+    </tags>
+    <platforms>
+        <client arch="i386"/>
+        <server arch="i386"/>
+    </platforms>
+    <choices-outline ui="SoftwareUpdate">
+        <line choice="su"/>
+    </choices-outline>
+    <choices-outline>
+        <line choice="su"/>
+    </choices-outline>
+    <choice id="su" description-mime-type="text/html" secondaryDescription="SU_SERVERCOMMENT" suDisabledGroupID="Command Line Tools for Xcode" start_selected="true" versStr="SU_VERS" description="SU_DESCRIPTION" title="SU_TITLE" visible="Or0(my.target.mountpoint)">
+        <pkg-ref id="CLTools_Executables" auth="Root" packageIdentifier="com.apple.pkg.CLTools_Executables">CLTools_Executables.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS110" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS110">CLTools_macOSNMOS_SDK.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS1015" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS1015">CLTools_macOSLMOS_SDK.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_macOS_SDK" auth="Root" packageIdentifier="com.apple.pkg.CLTools_macOS_SDK">CLTools_macOS_SDK.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.DevSDK" auth="Root" packageIdentifier="com.apple.pkg.DevSDK">CLTools_macOS_DevSDK_Remove_1008.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.DevSDK_OSX109" auth="Root" packageIdentifier="com.apple.pkg.DevSDK_OSX109">CLTools_macOS_DevSDK_Remove_1009.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.DevSDK_OSX1010" auth="Root" packageIdentifier="com.apple.pkg.DevSDK_OSX1010">CLTools_macOS_DevSDK_Remove_1010.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.DevSDK_OSX1011" auth="Root" packageIdentifier="com.apple.pkg.DevSDK_OSX1011">CLTools_macOS_DevSDK_Remove_1011.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.DevSDK_OSX1012" auth="Root" packageIdentifier="com.apple.pkg.DevSDK_OSX1012">CLTools_macOS_DevSDK_Remove_1012.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.DevSDK_macOS1013_Public" auth="Root" packageIdentifier="com.apple.pkg.DevSDK_macOS1013_Public">CLTools_macOS_DevSDK_Remove_1013.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.macOS_SDK_headers_for_macOS_10.14" auth="Root" packageIdentifier="com.apple.pkg.macOS_SDK_headers_for_macOS_10.14">CLTools_macOS_DevSDK_Remove_1014.pkg</pkg-ref>
+    </choice>
+    <script>
+function Or0(prefix) {
+	if (And1(prefix) || File7(prefix)) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_150E5EC018');
+	return false;
+}
+function And1(prefix) {
+	if (Script2(prefix) &amp;&amp; Script3(prefix) &amp;&amp; And4(prefix)) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_150E5EC018');
+	return false;
+}
+function Script2(prefix) {
+	if (my.target.receiptForIdentifier("com.apple.pkg.CLTools_Executables") != null) {
+		return true;
+	}
+	return false;
+}
+function Script3(prefix) {
+	if (system.compareVersions(my.target.receiptForIdentifier("com.apple.pkg.CLTools_Executables").version, choices["su"].packages[1].version) == -1) {
+		return true;
+	}
+	return false;
+}
+function And4(prefix) {
+	if (Plist5(prefix) &amp;&amp; Plist6(prefix)) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_150E5EC018');
+	return false;
+}
+function Plist5(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/System/Library/CoreServices/SystemVersion.plist');
+	if (!plist) {
+		return false;
+	}
+	var plistKeyValue = plist['ProductVersion'];
+	if (!plistKeyValue) {
+		return false;
+	}
+	if (system.compareVersions(plistKeyValue, '12.0') &gt;= 0) {
+		return false;
+	}
+	return true;
+}
+function Plist6(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/System/Library/CoreServices/SystemVersion.plist');
+	if (!plist) {
+		return false;
+	}
+	var plistKeyValue = plist['ProductVersion'];
+	if (!plistKeyValue) {
+		return false;
+	}
+	if (system.compareVersions(plistKeyValue, '11.0') &lt; 0) {
+		return false;
+	}
+	return true;
+}
+function File7(prefix) {
+	if (system.files.fileExistsAtPath(prefix + '/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress') == 1) {
+		return true;
+	}
+	return false;
+}
+</script>
+    <localization>
+        <strings language="English">"SU_TITLE" = "Command Line Tools for Xcode";
+"SU_VERS" = "12.5";
+"SU_SERVERCOMMENT" = "For Desktop and Server systems";
+"SU_DESCRIPTION" = '(trimmed)';
+</strings>
+    </localization>
+    <pkg-ref id="com.apple.pkg.DevSDK_OSX1010" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS1015" installKBytes="362954" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.DevSDK_macOS1013_Public" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.DevSDK_OSX1011" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.macOS_SDK_headers_for_macOS_10.14" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.CLTools_macOS_SDK" installKBytes="49" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.DevSDK_OSX1012" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS110" installKBytes="533609" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.DevSDK" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="CLTools_Executables" installKBytes="1763207" version="12.5.0.0.1.1617976050"/>
+    <pkg-ref id="com.apple.pkg.DevSDK_OSX109" installKBytes="48" version="12.5.0.0.1.1617976050"/>
+</installer-gui-script>

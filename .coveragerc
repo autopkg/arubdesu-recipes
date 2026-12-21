@@ -1,0 +1,13 @@
+# coverage.py settings for run-tests.sh. Subprocesses are measured too, because the auditors' exit
+# codes are only reachable by running a processor file as a program.
+[run]
+branch = True
+parallel = True
+patch = subprocess
+source =
+    SharedProcessors
+    MSMAU
+    scripts
+
+[report]
+show_missing = True

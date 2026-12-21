@@ -1,3 +1,6 @@
+ci:
+  # pre-commit.ci runs on Linux with no AutoPkg, so .github/workflows/tests.yml runs the tests.
+  skip: [processor-tests]
 repos:
   - repo: https://github.com/homebysix/pre-commit-macadmin
     rev: v1.25.1
@@ -38,3 +41,11 @@ repos:
         language: python
         pass_filenames: false
         files: ^SharedProcessors/.*\.py$
+      # Every processor's tests under AutoPkg's own Python, with coverage. run-tests.sh exits 1-3
+      # with the setup command when AutoPkg or the test venv is missing.
+      - id: processor-tests
+        name: processor tests
+        entry: run-tests.sh
+        language: script
+        pass_filenames: false
+        files: ^(tests/|run-tests\.sh$|\.coveragerc$|dev-requirements\.txt$)|\.(py|recipe)$

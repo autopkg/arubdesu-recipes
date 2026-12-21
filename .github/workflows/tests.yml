@@ -1,0 +1,90 @@
+name: Processor tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unittests:
+    # Linux: autopkglib imports without pyobjc, and core AutoPkg runs its own tests on Ubuntu too.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is what AutoPkg 3.0.0 bundles, and 3.12 is what its release notes plan for 3.1.0.
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out a merge commit, and HEAD^1 is the base it merges into.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out AutoPkg 3.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: autopkg/autopkg
+          ref: c36e58f8d3d8ddb70b6c2d848d2ceca7f767ce5c # v3.0.0
+          path: autopkg-src
+          persist-credentials: false
+      - id: setup-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build the test venv
+        # The requirements core AutoPkg's own CI installs. Its root requirements.txt ends with
+        # --no-binary :all:, which would build pyobjc and lxml from source.
+        run: |
+          python -m venv --system-site-packages "${RUNNER_TEMP}/apkgvenv"
+          "${RUNNER_TEMP}/apkgvenv/bin/python" -m pip install \
+            -r autopkg-src/.github/workflows/requirements.txt -r dev-requirements.txt
+      - name: Run the tests
+        env:
+          AUTOPKG_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          AUTOPKGLIB_DIR: ${{ github.workspace }}/autopkg-src/Code
+          AUTOPKG_VENV: ${{ runner.temp }}/apkgvenv
+        run: ./run-tests.sh
+      - name: Mark changed lines no test runs
+        if: github.event_name == 'pull_request' && matrix.python-version == '3.11'
+        run: |
+          "${RUNNER_TEMP}/apkgvenv/bin/python" -m coverage json -q -o coverage.json
+          "${RUNNER_TEMP}/apkgvenv/bin/python" scripts/coverage_signals.py annotate HEAD^1
+      - name: Write the coverage badge
+        if: github.event_name == 'push' && matrix.python-version == '3.11'
+        run: |
+          "${RUNNER_TEMP}/apkgvenv/bin/python" -m coverage json -q -o coverage.json
+          "${RUNNER_TEMP}/apkgvenv/bin/python" scripts/coverage_signals.py badge coverage.svg
+      - if: github.event_name == 'push' && matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-badge
+          path: coverage.svg
+
+  badge:
+    # The only job that can write, and it runs no repo code: it replaces the badges branch with
+    # one commit holding coverage.svg, which the README badge shows.
+    needs: unittests
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: coverage-badge
+      cancel-in-progress: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-badge
+      - name: Replace the badges branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b badges
+          git add coverage.svg
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -q -m "Coverage badge for ${GITHUB_SHA}"
+          git push -q --force \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges

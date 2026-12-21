@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<installer-gui-script minSpecVersion="1">
+    <options customize="never" hostArchitectures="x86_64,arm64"/>
+    <title>SU_TITLE</title>
+    <volume-check script="VolumeCheck()"/>
+    <installation-check script="InstallationCheck()"/>
+    <pkg-ref id="Safari27.3TahoeAuto" installKBytes="318686" version="1.0.0.0.1.1797051210">
+        <must-close>
+            <app id="com.apple.Safari"/>
+            <app id="com.apple.Safari.SafariQuickLookPreview"/>
+        </must-close>
+    </pkg-ref>
+    <platforms>
+        <client arch="i386"/>
+        <server arch="i386"/>
+    </platforms>
+    <choices-outline ui="SoftwareUpdate">
+        <line choice="su"/>
+    </choices-outline>
+    <choices-outline>
+        <line choice="su"/>
+    </choices-outline>
+    <choice id="su" description-mime-type="text/html" secondaryDescription="SU_SERVERCOMMENT" suDisabledGroupID="Safari27.3TahoeAuto" start_selected="true" versStr="SU_VERS" description="SU_DESCRIPTION" title="SU_TITLE" visible="DoesntHaveNewerOrSameWebkit(my.target.mountpoint)">
+        <pkg-ref id="Safari27.3TahoeAuto" auth="Root" packageIdentifier="com.apple.pkg.Safari27.3TahoeAuto">Safari27.3TahoeAuto.pkg</pkg-ref>
+    </choice>
+    <script>
+function compareBuildVersions(lhs, rhs) {
+	var lhsMatch = lhs.match(/([0-9]+)([A-Z])([0-9]+)([a-z])?/);
+	var rhsMatch = rhs.match(/([0-9]+)([A-Z])([0-9]+)([a-z])?/);
+	return system.compareVersions(lhsMatch.slice(1).join(","), rhsMatch.slice(1).join(","));
+}
+function InstallationCheck(prefix) {
+	if (system.compareVersions(system.version.ProductVersion, '26.4') &lt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_B85E600482', '26.4');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	if (system.compareVersions(system.version.ProductVersion, '26.9') &gt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_25CBFE41C7', '26.9');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	my.result.message = system.localizedString('ERROR_3491501876');
+	if (!Link0("/")) {
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function Link0(prefix) {
+	if (system.files.linkExistsAtPath(prefix + '/System/Cryptexes/App') == 1) {
+		return true;
+	}
+	return false;
+}
+function VolumeCheck(prefix) {
+	var myTargetSystemVersion = (my.target.systemVersion || system.files.plistAtPath(my.target.mountpoint + "/System/Library/CoreServices/SystemVersion.plist"));
+	if (!myTargetSystemVersion || system.compareVersions(myTargetSystemVersion.ProductVersion, '26.4') &lt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_B85E600482', '26.4');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	if (!myTargetSystemVersion || system.compareVersions(myTargetSystemVersion.ProductVersion, '26.9') &gt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_25CBFE41C7', '26.9');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	if (compareBuildVersions(myTargetSystemVersion.ProductBuildVersion, '25E246') &lt; 0) {
+		my.result.message = system.localizedString('ERROR_ABA5BBB51F');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	my.result.message = system.localizedString('ERROR_ABA5BBB51F');
+	if (!DoesntHaveNewerOrSameWebkit(my.target.mountpoint)) {
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function DoesntHaveNewerOrSameWebkit(prefix) {
+	if (FrameworkOlder(prefix) &amp;&amp; StagedOlder(prefix)) {
+		return true;
+	}
+	return false;
+}
+function FrameworkOlder(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/System/Cryptexes/App/System/Library/Frameworks/WebKit.framework/Resources/Info.plist');
+	if (!plist) {
+		return true;
+	}
+	var plistKeyValue = plist['CFBundleVersion'];
+	if (!plistKeyValue) {
+		return true;
+	}
+	if (system.compareVersions(plistKeyValue, '21626.1.17.18.2') &gt;= 0) {
+		return false;
+	}
+	return true;
+}
+function StagedOlder(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/System/Cryptexes/App/System/Library/StagedFrameworks/Safari/WebKit.framework/Resources/Info.plist');
+	if (!plist) {
+		return true;
+	}
+	var plistKeyValue = plist['CFBundleVersion'];
+	if (!plistKeyValue) {
+		return true;
+	}
+	if (system.compareVersions(plistKeyValue, '21626.1.17.18.2') &gt;= 0) {
+		return false;
+	}
+	return true;
+}
+</script>
+    <localization>
+        <strings language="English">"SU_TITLE" = "Safari";
+"SU_VERS" = "27.3";
+"SU_SERVERCOMMENT" = "For Desktop and Server systems";
+"SU_DESCRIPTION" = '(trimmed)';
+</strings>
+    </localization>
+</installer-gui-script>

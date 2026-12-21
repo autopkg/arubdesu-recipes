@@ -1,5 +1,7 @@
 # arubdesu-recipes
 
+[![Coverage](https://raw.githubusercontent.com/autopkg/arubdesu-recipes/badges/coverage.svg)](https://github.com/autopkg/arubdesu-recipes/actions/workflows/tests.yml)
+
 Recipes for <http://autopkg.github.io/autopkg/>
 
 ## Map
@@ -24,7 +26,7 @@ Recipes for <http://autopkg.github.io/autopkg/>
 
 `PreCommitPinAuditor` and `GitHubLatestStableProvider` both carry `PRERELEASE_MARKER` and `VERSION_IN_TAG`, all three processors carry their own `truthy`, and the two auditors share `as_list`, `publish_report`, their exit codes and their directory-walk settings. That duplication cannot be removed the obvious way. AutoPkg loads a processor with `importlib.util.spec_from_file_location` and **never puts the containing directory on `sys.path`** (`autopkglib/__init__.py`, `_load_processor_from_file`), so a shared processor that imports a sibling module raises `ImportError`, which AutoPkg turns into `AutoPackagerLoadError`. Copying is the only portable way to share a helper here.
 
-That makes undetected drift the real risk, so `scripts/check_duplicated_constants.py` runs as a local pre-commit hook and fails when any module-level constant or function defined in more than one shared processor disagrees. It compares parsed syntax trees with docstrings stripped, so reformatting and per-file prose pass while a changed regex or a changed comparison does not.
+That makes undetected drift the real risk, so `scripts/check_duplicated_constants.py` runs as a local pre-commit hook and fails when any module-level constant or function defined in more than one shared processor disagrees. It compares parsed syntax trees with docstrings stripped, so reformatting and per-file prose pass while a changed regex or a changed comparison does not. A constant is compared by its value whether or not it has a type annotation, so annotating one copy is not drift.
 
 #### Why not GitHubReleasesInfoProvider
 
@@ -146,6 +148,73 @@ Conditions that deliberately do **not** stop a run:
 `URLGetter`'s curl carries no `--fail`, so an HTTP 404 arrives as a successful call whose body is an error object. `TerraformLockAuditor` checks for a registry `errors` key explicitly; without that, a missing provider reads as a successful response that merely lists no versions.
 
 `GitHubSession` can report a status of `None`. `_call_api_once` records a status only when curl reported one other than `000`, so a network-level failure gives `None` rather than a number. Both GitHub-backed processors treat anything but `200`, or `404` where an empty answer is valid, as a failure, so `None` is handled. `call_api` also retries a failed GET without the token after a `401`, which keeps a run going on an expired token but drops it to GitHub's limit of 60 unauthenticated requests per hour; the only sign is a warning in the run's output.
+
+### Tests
+
+`tests/` is a standard-library `unittest` suite for every processor and script. `run-tests.sh` runs it with AutoPkg's own Python and autopkglib, so each processor is tested by the interpreter and library that run it in a real `autopkg run`. The only package it adds is coverage.py. autopkglib is imported unchanged: the tests check what the processors here produce, never core AutoPkg's code.
+
+The suite runs in a venv built from AutoPkg's Python framework, with `--system-site-packages` so autopkglib's own dependencies resolve. Create it once, from the repo root:
+
+```sh
+/Library/AutoPkg/Python3/Python.framework/Versions/3.11/bin/python3.11 -m venv --clear --system-site-packages ~/Documents/apkgvenv
+```
+
+```sh
+~/Documents/apkgvenv/bin/python -m pip install -r dev-requirements.txt
+```
+
+Build it from the framework's `bin/python3.11`, not from the `/usr/local/autopkg/python` symlink. A venv built through the symlink records `/usr/local/autopkg` as its home, cannot find `lib-dynload`, and fails on its first C extension, so `ensurepip` exits 1 for want of `_posixsubprocess`.
+
+Then run `./run-tests.sh`. Extra arguments go to `unittest discover`, for example `./run-tests.sh -k Safari -v`. Control flow:
+
+1. Check that AutoPkg's Python (`AUTOPKG_PYTHON`, default `/usr/local/autopkg/python`) and autopkglib (`AUTOPKGLIB_DIR`, default `/Library/AutoPkg`) exist.
+2. Check that the venv (`AUTOPKG_VENV`, default `~/Documents/apkgvenv`) exists and imports coverage. If not, print the two commands above, with the framework path worked out from AutoPkg's Python.
+3. Check that the venv runs the same Python version as AutoPkg. An AutoPkg upgrade that replaces its Python framework changes AutoPkg's version and leaves the venv behind. If they differ, print the command that recreates the venv.
+4. Print a UTC start time, delete earlier coverage data, and run `coverage run -m unittest discover --start-directory tests --top-level-directory .` with `PYTHONPATH` set to autopkglib's folder.
+5. Combine the coverage data, which includes processors that tests run as programs, because `.coveragerc` sets `patch = subprocess`. Print the report with missing lines and branches, then a UTC end time.
+
+| Code | Condition |
+| --- | --- |
+| 1 | AutoPkg's Python or autopkglib is missing |
+| 2 | the venv is missing or has no coverage.py |
+| 3 | the venv's Python version differs from AutoPkg's |
+| 4 | a test failed or raised an error, so no coverage report is printed |
+| 5 | coverage.py could not produce its report, for example because no data was recorded |
+
+How the tests work:
+
+- `tests/support.py` loads each processor with `importlib.util.spec_from_file_location`, as AutoPkg does, so a processor that imports a sibling file fails in its test as it would in a run. Tests call `process()`, which applies input defaults and required-input checks as a recipe step does.
+- HTTP goes through each processor's real `URLGetter` and `GitHubSession` code. The tests set `CURL_PATH` to a shim that runs `tests/fake_curl.py`, which answers each URL from a fixture, answers any other URL with a 404, and logs every request. It also follows curl on the options the Apple processors use: `If-Modified-Since` and `If-None-Match` headers, with a route's `last_modified` answering a request that is not older with 304 and an ETag never causing one, as at swscan.apple.com; `--dump-header`, `--write-out %{http_code}` and `--speed-time`, which it logs; and `--compressed`, which decodes a body sent with `Content-Encoding: x-gzip`. Tests check which URLs a processor requested as well as its outputs. No test uses the network.
+- `GitHubSession` reads the `GITHUB_TOKEN` preference or `~/.autopkg_gh_token` when it is created, so every test that creates one patches `autopkglib.github.get_github_token` to return nothing, and no test reads a real credential.
+- `run_standalone` runs a processor file as a program, so the auditors' exit codes in the table above are tested end to end. It runs from the repo root, because `.coveragerc`'s source folders are relative and a subprocess started elsewhere is not measured. Tests pass every path argument, `report_path` included, so nothing is written into the repo, and `block_token=True` for any processor that calls the GitHub API. Tests read the plist such a run prints with `standalone_plist`, which first removes a warning core AutoPkg prints to stdout where pyobjc is missing, as on Linux: `autopkglib/MunkiSetDefaultCatalog.py` reports its failed `Foundation` import with `log()`, where its sibling processors use `log_err()`.
+- External binaries are stand-ins from `write_stub_binary`, which log their arguments and print canned output. A processor that hardcodes a path, such as `/usr/local/bin/santactl` or `/usr/local/bin/aws`, gets its `subprocess` calls sent to the stand-in by `redirect_hardcoded_binary`, and `patch_dmg_mounts` replaces DmgMounter's mount and unmount, so no test runs those tools or mounts a disk image. `Rsync`'s tests run the real `/usr/bin/rsync`. On macOS the product builder's tests run the real `pkgbuild`, `productbuild` and `pkgutil`. Elsewhere its components are placeholder files, and the 3 tests that need those tools are skipped, so CI on Linux runs the 2 that stop before the signature check. The Apple software update builder and pkg recipe tests are the exception: they run Apple's own `pkgbuild`, `productbuild` and `pkgutil`, so they are skipped off macOS, including in the Ubuntu CI jobs.
+- Each processor's tests are in `tests/test_<processor_snake_case>.py` and its fixtures in `tests/fixtures/<processor_snake_case>/`. Fixtures are trimmed copies of real responses, such as 25 products from Apple's software update catalog and their English `.dist` files, that keep every value a processor reads. Each is under 100 KB, the repo's large-file limit, and uses example.com or corp.example.com for any host that is not a public vendor's.
+- A test that exposes a bug in a processor is written for the correct behavior, marked `@unittest.expectedFailure`, and starts with a `# Defect:` comment naming the bug. The fix makes that test pass, which unittest counts as a failure, so the fix removes the decorator.
+
+Coverage is reported, never enforced. `.coveragerc` sets no `fail_under`, so a contribution is never failed for missing tests or lower coverage. CI turns it into a warning on each changed line no test runs, and the badge at the top of this README.
+
+The repo's `processor-tests` pre-commit hook runs `run-tests.sh` when a commit changes any `.py` or `.recipe` file, anything under `tests/`, `run-tests.sh`, `.coveragerc` or `dev-requirements.txt`, and fails the commit on any exit code above. pre-commit sets aside unstaged edits to tracked files first, so the tests see the commit's version of each file. pre-commit.ci skips the hook, because it runs on Linux with no AutoPkg. To commit without the test setup, set `SKIP=processor-tests`.
+
+`.github/workflows/tests.yml` runs the suite on `ubuntu-latest` on every push to master and every pull request, under Python 3.11, which AutoPkg 3.0.0 bundles, and 3.12, which its release notes plan for 3.1.0. Linux works because autopkglib imports without pyobjc, and core AutoPkg runs its own tests on Ubuntu as well as macOS. The workflow checks out AutoPkg 3.0.0's source for autopkglib, installs the requirements file core AutoPkg's own CI uses, `.github/workflows/requirements.txt`, which installs pyobjc only on macOS, and `dev-requirements.txt` into a venv, and runs `run-tests.sh` with the three variables pointed at them. Then, in the 3.11 job only:
+
+- On a pull request, it writes `coverage.json` and runs `scripts/coverage_signals.py annotate HEAD^1`. A pull request run checks out a merge commit whose first parent is the branch it merges into, so the diff is exactly the pull request's change. The warnings show on the changed lines in the pull request's diff and in the run's annotations. They need no write access, so they also work for pull requests from forks.
+- On a push to master, it writes `coverage.svg` with `scripts/coverage_signals.py badge` and uploads it. The `badge` job then replaces the `badges` branch with one commit holding that file, which the badge at the top of this README shows. It is the only job with `contents: write`, and it runs no code from the repo. A newer push cancels a badge job that is still running, so the branch shows the latest master.
+
+Every action is pinned to a commit SHA, and neither checkout keeps its token in `.git/config`.
+
+`scripts/coverage_signals.py` needs only the standard library and the `coverage.json` that `coverage json` writes. Control flow:
+
+1. Check that the arguments are `badge OUTPUT_SVG` or `annotate BASE_REF`.
+2. Print a UTC start time and read `coverage.json` from the current folder.
+3. For `badge`, round the total percentage, color it green from 90%, yellow from 75% and red below that, and write the SVG.
+4. For `annotate`, run `git diff --unified=0 BASE_REF -- '*.py'` and collect each file's added and changed line numbers. For each file coverage measured, keep the changed lines no test ran, merge consecutive ones into ranges, and print a `::warning` workflow command for each of the first 10 ranges, which is the most GitHub shows for one step. Then print a `::notice` that says how many of the changed executable lines the tests ran, and how many ranges were not marked. Changed lines that coverage does not measure, such as tests, recipes and comments, are not counted.
+5. Print a UTC end time.
+
+| Code | Condition |
+| --- | --- |
+| 1 | the arguments are not `badge OUTPUT_SVG` or `annotate BASE_REF` |
+| 2 | `coverage.json` is missing or is not JSON |
+| 3 | `git diff` failed, for example because BASE_REF does not exist, or git could not run |
 
 ## FAQ
 

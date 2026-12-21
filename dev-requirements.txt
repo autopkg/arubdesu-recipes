@@ -1,0 +1,3 @@
+# Installed into the test venv run-tests.sh uses, on top of AutoPkg's own packages, which the venv
+# sees through --system-site-packages. CI first installs core AutoPkg's CI requirements file.
+coverage==7.18.0

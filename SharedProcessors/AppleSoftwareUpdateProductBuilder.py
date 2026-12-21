@@ -22,11 +22,11 @@ import xml.etree.ElementTree as ElementTree
 from typing import Any, Dict, List
 
 # pyright: reportMissingImports=false
-from autopkglib import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error
+from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
     Processor,
     ProcessorError,
 )
-from autopkglib.CodeSignatureVerifier import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error  # noqa: E501
+from autopkglib.CodeSignatureVerifier import (  # ty: ignore[import-not-found]  # pylint: disable=import-error  # noqa: E501
     CodeSignatureVerifier,
 )
 

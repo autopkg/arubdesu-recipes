@@ -1,0 +1,25 @@
+# Copied into a temp tree as service-b/.pre-commit-config.yaml. Shares two repos with service-a,
+# which must still cost one lookup each.
+repos:
+  - repo: https://github.com/example-org/current-hooks/
+    rev: main
+    hooks:
+      - id: trailing-whitespace
+  - repo: https://github.com/example-org/stale-hooks
+    rev: v1.2.0
+    hooks:
+      - id: lint
+  - repo: https://github.com/example-org/rebuild-hooks
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+  - repo: https://github.com/example-org/beta-hooks
+    rev: 8.0.1
+    hooks:
+      - id: sort-imports
+  - not a mapping, so skipped
+  - repo: http://www.github.com/example-org/mirror-hooks
+    rev: 26.5.1
+    hooks:
+      - id: format
+      - just a string, so skipped

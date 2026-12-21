@@ -87,6 +87,12 @@ def top_level_symbols(path: str) -> List[Tuple[str, str]]:
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id not in EXEMPT_SYMBOLS:
                     found.append((target.id, normalized(node.value)))
+        # `NAME: type = value`. Only the value is compared, as for a plain assignment, so adding
+        # an annotation to one copy is not drift. A bare `NAME: type` defines nothing.
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target = node.target
+            if isinstance(target, ast.Name) and target.id not in EXEMPT_SYMBOLS:
+                found.append((target.id, normalized(node.value)))
     return found
 
 

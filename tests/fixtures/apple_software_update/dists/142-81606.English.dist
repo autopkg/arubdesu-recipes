@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<installer-gui-script minSpecVersion="1">
+    <options customize="never" hostArchitectures="x86_64,arm64"/>
+    <title>SU_TITLE</title>
+    <volume-check script="VolumeCheck()"/>
+    <installation-check script="InstallationCheck()"/>
+    <pkg-ref id="SafariPackage">
+        <must-close>
+            <app id="com.apple.SafariTechnologyPreview"/>
+        </must-close>
+    </pkg-ref>
+    <platforms>
+        <client arch="i386"/>
+        <server arch="i386"/>
+    </platforms>
+    <choices-outline ui="SoftwareUpdate">
+        <line choice="su"/>
+    </choices-outline>
+    <choices-outline>
+        <line choice="su"/>
+    </choices-outline>
+    <choice id="su" description-mime-type="text/html" secondaryDescription="SU_SERVERCOMMENT" suDisabledGroupID="SafariAuto" start_selected="true" versStr="SU_VERS" description="SU_DESCRIPTION" title="SU_TITLE" visible="STPOlder(my.target.mountpoint)">
+        <pkg-ref id="com.apple.pkg.SafariTechPreview259" auth="Root">
+            <must-close>
+                <app id="com.apple.SafariTechnologyPreview"/>
+            </must-close>
+        </pkg-ref>
+        <pkg-ref id="com.apple.pkg.SafariTechPreview259" auth="Root" packageIdentifier="com.apple.pkg.SafariTechPreview259">SafariAutoPackage.pkg</pkg-ref>
+    </choice>
+    <script>
+function InstallationCheck(prefix) {
+	if (system.compareVersions(system.version.ProductVersion, '26.4.0') &lt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_B85E600482', '26.4.0');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	my.result.message = system.localizedString('ERROR_3491501876');
+	if (!NotADowngradeSTP("/")) {
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function NotADowngradeSTP(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/Applications/Safari Technology Preview.app/Contents/Frameworks/WebKitLegacy.framework/Resources/Info.plist');
+	if (!plist) {
+		return true;
+	}
+	var plistKeyValue = plist['CFBundleVersion'];
+	if (!plistKeyValue) {
+		return true;
+	}
+	if (system.compareVersions(plistKeyValue, '21627.1.11.19.6') &gt; 0) {
+		my.result.message = system.localizedString('ERROR_20EB159C03');
+		return false;
+	}
+	return true;
+}
+function VolumeCheck(prefix) {
+	var myTargetSystemVersion = (my.target.systemVersion || system.files.plistAtPath(my.target.mountpoint + "/System/Library/CoreServices/SystemVersion.plist"));
+	my.result.message = system.localizedString('ERROR_ABA5BBB51F');
+	if (!SafariVolumeGate(my.target.mountpoint)) {
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function SafariVolumeGate(prefix) {
+	if (AlwaysAllowDuringOSInstalls(prefix) || SafariVolumeRequirements(prefix)) {
+		return true;
+	}
+	return false;
+}
+function AlwaysAllowDuringOSInstalls(prefix) {
+	if (system.env.OS_INSTALL == 1) return true;
+	return false;
+}
+function SafariVolumeRequirements(prefix) {
+	if (SafariVolumeOSRange(prefix) &amp;&amp; SafariBuildAtLeastMin(prefix) &amp;&amp; NotADowngradeSTP(prefix)) {
+		return true;
+	}
+	return false;
+}
+function SafariVolumeOSRange(prefix) {
+	var myTargetSystemVersion = (my.target.systemVersion || system.files.plistAtPath(my.target.mountpoint + "/System/Library/CoreServices/SystemVersion.plist"));
+	if (!myTargetSystemVersion || system.compareVersions(myTargetSystemVersion.ProductVersion, '26.4') &lt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_B85E600482', '26.4');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	if (!myTargetSystemVersion || system.compareVersions(myTargetSystemVersion.ProductVersion, '26.9') &gt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_25CBFE41C7', '26.9');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function SafariBuildAtLeastMin(prefix) {
+	if ((function () { var sv = my.target.systemVersion || system.files.plistAtPath(prefix + '/System/Library/CoreServices/SystemVersion.plist'); if (!sv || !sv.ProductBuildVersion) { return false; } var norm = function (v) { return v.replace(/([A-Z])5(\d{3}[a-z]*)$/, '$1$2'); }; var cmp = function (l, r) { var lm = l.match(/([0-9]+)([A-Z])([0-9]+)([a-z])?/); var rm = r.match(/([0-9]+)([A-Z])([0-9]+)([a-z])?/); return system.compareVersions(lm.slice(1).join(','), rm.slice(1).join(',')); }; return !(cmp(norm(sv.ProductBuildVersion), norm('25E246')) &lt; 0); })()) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_ABA5BBB51F');
+	return false;
+}
+function STPOlder(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/Applications/Safari Technology Preview.app/Contents/Info.plist');
+	if (!plist) {
+		return false;
+	}
+	var plistKeyValue = plist['CFBundleVersion'];
+	if (!plistKeyValue) {
+		return false;
+	}
+	if (system.compareVersions(plistKeyValue, '21627.1.11.19.6') &gt;= 0) {
+		return false;
+	}
+	return true;
+}
+</script>
+    <localization>
+        <strings language="English">"SU_TITLE" = "Safari Technology Preview";
+"SU_VERS" = "259";
+"SU_SERVERCOMMENT" = "For Desktop and Server systems";
+"SU_DESCRIPTION" = '(trimmed)';
+</strings>
+    </localization>
+    <pkg-ref id="com.apple.pkg.SafariTechPreview259" installKBytes="607535" version="27.0.1797491478"/>
+</installer-gui-script>

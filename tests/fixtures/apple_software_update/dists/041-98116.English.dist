@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<installer-gui-script minSpecVersion="1">
+    <options customize="never" hostArchitectures="i386" rootVolumeOnly="true"/>
+    <title>SU_TITLE</title>
+    <script>
+</script>
+    <volume-check script="VolumeCheck()"/>
+    <installation-check script="InstallationCheck()"/>
+    <script>
+		var updateName = "Motion Content";
+
+		function shouldAllowInstall()
+		{
+			// nothing found, fail
+			var results = my.search.results[ 'find-App-by-id' ];
+			if ( ! results || results.length == 0 )
+			{
+				debuglog("Didn't find Motion.");
+				return false;
+			}
+
+			// If any result newer than version 5.0.3, allow install
+			for ( var i = 0 ; i &lt; results.length ; ++i )
+			{
+				debuglog("Found a copy at " + results[i] + " with version " + PathGetShortVersion(results[i]));
+				if ( system.compareVersions(PathGetShortVersion(results[i]),"5.0.3") > 0 )
+				{
+					debuglog("Success!"); 
+					return true;
+				}
+				else
+				{
+					debuglog("Not new enough."); 
+				}
+			}
+
+			// else fail
+			debuglog("Ran out of copies, alas.");
+			return false;
+		}
+
+		function PathGetShortVersion(path)
+		{
+			var bundle = system.files.bundleAtPath(path);
+			if (bundle == null) return _PadVersionString(0, 4);
+			var shortVers = bundle.CFBundleShortVersionString;
+			shortVers = _PadVersionString(shortVers, 4);
+			return shortVers;
+		}
+
+		function _PadVersionString(version, tupleCount)
+		{
+			if (version == null) version = "0";
+			var components = version.split(".");
+			if (components.length > tupleCount)
+				components = components.slice(0, tupleCount);
+			else
+				for (; components.length&lt;tupleCount; )
+					components.push("0");
+			return components.join(".");
+		}
+
+		function debuglog(message)
+		{
+			// yes, this is secure
+			if (system.files.fileExistsAtPath("/tmp/com.apple.pkg.testing")) system.log("********** " + updateName + ": " + message);
+		}
+	</script>
+    <locator>
+        <search id="find-App-by-id" type="component">
+            <bundle CFBundleIdentifier="com.apple.motionapp"/>
+        </search>
+    </locator>
+    <script>
+function InstallationCheck(prefix) {
+	my.result.message = system.localizedString('ERROR_0');
+	if (!LogicalOr0("/")) {
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function LogicalOr0(prefix) {
+	if (Script1(prefix) || PlistCheck2(prefix)) {
+		return true;
+	}
+	return false;
+}
+function Script1(prefix) {
+	if (!system.env.COMMAND_LINE_INSTALL) {
+		return false;
+	}
+	return true;
+}
+function PlistCheck2(prefix) {
+	if (typeof(my.result) != 'undefined') my.result.message = system.localizedString('ERROR_1');
+	var plist = system.files.plistAtPath(prefix + '/System/Library/CoreServices/SystemVersion.plist');
+	if (!plist) {
+		return false;
+	}
+	var plistKeyValue = plist['ProductVersion'];
+	if (!plistKeyValue) {
+		return false;
+	}
+	if (system.compareVersions(plistKeyValue, '10.6.8') &lt; 0) {
+		return false;
+	}
+	return true;
+}
+function VolumeCheck(prefix) {
+	if (system.env.OS_INSTALL == 1) return true;
+	var hasOS = system.files.fileExistsAtPath(my.target.mountpoint + "/System/Library/CoreServices/SystemVersion.plist");
+	if (!hasOS || system.compareVersions(my.target.systemVersion.ProductVersion, '10.6.8') &lt; 0) {
+		my.result.message = system.localizedStringWithFormat('ERROR_2', '10.6.8');
+		my.result.type = 'Fatal';
+		return false;
+	}
+	my.result.message = system.localizedString('ERROR_3');
+	if (!Script3(my.target.mountpoint)) {
+		my.result.type = 'Fatal';
+		return false;
+	}
+	return true;
+}
+function Script3(prefix) {
+	if (typeof(my.result) != 'undefined') my.result.message = system.localizedString('ERROR_4');
+	if (!shouldAllowInstall()) {
+		return false;
+	}
+	return true;
+}
+function FileCheck4(prefix) {
+	if (system.files.fileExistsAtPath(prefix + '/Library/Application Support/Final Cut Pro/Library/Content.localized/Vector Art.localized/Benedictine.png') == 0) {
+		return true;
+	}
+	return false;
+}
+</script>
+    <platforms>
+        <client arch="i386"/>
+        <server arch="i386"/>
+    </platforms>
+    <choices-outline ui="SoftwareUpdate">
+        <line choice="su"/>
+    </choices-outline>
+    <choices-outline>
+        <line choice="su"/>
+    </choices-outline>
+    <choice id="su" title="SU_TITLE" versStr="SU_VERS" description="SU_DESCRIPTION" description-mime-type="text/html" secondaryDescription="SU_SERVERCOMMENT" suDisabledGroupID="MotionContent" start_selected="true" visible="FileCheck4('/')">
+        <pkg-ref id="MotionContent" auth="Root" packageIdentifier="com.apple.pkg.MotionContent">MotionContent.pkg</pkg-ref>
+    </choice>
+    <localization>
+        <strings language="English"><![CDATA["SU_TITLE" = "Motion Supplemental Content";
+"SU_VERS" = "1.1";
+"SU_SERVERCOMMENT" = "For Desktop and Server systems";
+"SU_DESCRIPTION" = '(trimmed)';
+]]></strings>
+    </localization>
+
+	<pkg-ref id='MotionContent' installKBytes='734005' version='1.1.0.0.1.1191509119'/>
+</installer-gui-script>

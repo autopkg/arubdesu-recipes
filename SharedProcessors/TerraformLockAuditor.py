@@ -26,11 +26,11 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 # pyright: reportMissingImports=false
-from autopkglib import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error
+from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
     APLooseVersion,
     ProcessorError,
 )
-from autopkglib.URLGetter import (  # ty: ignore[unresolved-import]  # pylint: disable=import-error
+from autopkglib.URLGetter import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
     URLGetter,
 )
 
@@ -409,16 +409,15 @@ class TerraformLockAuditor(URLGetter):
             version_match = VERSION_LINE.search(body)
             constraints_match = CONSTRAINTS_LINE.search(body)
             source = block.group("source")
-            host = source.split("/", 1)[0]
+            # Every pin starts pending; classify takes a skipped provider's reason, ignored,
+            # malformed_source or unchecked_host, from skip_reason.
             pins.append(
                 {
                     "source": source,
-                    "host": host,
+                    "host": source.split("/", 1)[0],
                     "version": version_match.group(1) if version_match else "",
                     "constraints": constraints_match.group(1) if constraints_match else "",
-                    "status": "pending"
-                    if host == str(self.env.get("registry_host") or PUBLIC_REGISTRY_HOST)
-                    else "unchecked_host",
+                    "status": "pending",
                 }
             )
         if not pins:
@@ -530,10 +529,13 @@ class TerraformLockAuditor(URLGetter):
         self, locks: List[Dict[str, Any]], providers: Dict[str, Dict[str, Any]]
     ) -> Dict[str, int]:
         """Assigns a status per pin, and tallies the lot."""
+        # `providers` counts providers looked up, failed lookups included, as PreCommitPinAuditor
+        # counts repos: an ignored, malformed or private-host provider costs no registry call.
+        looked_up = [source for source, provider in providers.items() if not provider["skipped"]]
         totals = {
             "locks": len(locks),
             "pins": 0,
-            "providers": len(providers),
+            "providers": len(looked_up),
             "current": 0,
             "stale": 0,
             "major_behind": 0,
@@ -552,9 +554,6 @@ class TerraformLockAuditor(URLGetter):
                 )
                 pin["latest_stable"] = latest_stable
                 pin["latest_in_major"] = latest_in_major
-                if pin["status"] != "pending":
-                    totals["skipped"] += 1
-                    continue
                 if provider.get("error"):
                     pin["status"] = "error"
                     pin["error"] = provider["error"]

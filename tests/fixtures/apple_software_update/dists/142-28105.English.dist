@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<installer-gui-script minSpecVersion="1">
+    <options customize="never" hostArchitectures="arm64"/>
+    <title>SU_TITLE</title>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version before="28.0" min="26.6"/>
+        </allowed-os-versions>
+    </volume-check>
+    <license mime-type="text/rtf" language="English">(trimmed)</license>
+    <tags>
+        <tag>DTCommandLineTools</tag>
+        <tag>com.apple.dt.commandlinetools</tag>
+    </tags>
+    <platforms>
+        <client arch="i386"/>
+        <server arch="i386"/>
+    </platforms>
+    <choices-outline ui="SoftwareUpdate">
+        <line choice="su"/>
+    </choices-outline>
+    <choices-outline>
+        <line choice="su"/>
+    </choices-outline>
+    <choice id="su" description-mime-type="text/html" secondaryDescription="SU_SERVERCOMMENT" suDisabledGroupID="Command Line Tools for Xcode 27.3" start_selected="true" versStr="SU_VERS" description="SU_DESCRIPTION" title="SU_TITLE" visible="Or0(my.target.mountpoint)">
+        <pkg-ref id="com.apple.pkg.CLTools_Executables" auth="Root" packageIdentifier="com.apple.pkg.CLTools_Executables">CLTools_Executables.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS_NMOS" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS_NMOS">CLTools_macOSNMOS_SDK.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS_LMOS" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS_LMOS">CLTools_macOSLMOS_SDK.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_macOS_SDK" auth="Root" packageIdentifier="com.apple.pkg.CLTools_macOS_SDK">CLTools_macOS_SDK.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SwiftBackDeploy" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SwiftBackDeploy">CLTools_SwiftBackDeploy.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS14" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS14">CLTools_macOS_DevSDK_Remove_macOS14.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS13" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS13">CLTools_macOS_DevSDK_Remove_macOS13.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS12" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS12">CLTools_macOS_DevSDK_Remove_macOS12.pkg</pkg-ref>
+        <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS110" auth="Root" packageIdentifier="com.apple.pkg.CLTools_SDK_macOS110">CLTools_macOS_DevSDK_Remove_macOS110.pkg</pkg-ref>
+    </choice>
+    <script>
+function Or0(prefix) {
+	if (And1(prefix) || File7(prefix)) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_150E5EC018');
+	return false;
+}
+function And1(prefix) {
+	if (Script2(prefix) &amp;&amp; Script3(prefix) &amp;&amp; And4(prefix)) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_150E5EC018');
+	return false;
+}
+function Script2(prefix) {
+	if (my.target.receiptForIdentifier("com.apple.pkg.CLTools_Executables") != null) {
+		return true;
+	}
+	return false;
+}
+function Script3(prefix) {
+	if (system.compareVersions(my.target.receiptForIdentifier("com.apple.pkg.CLTools_Executables").version, choices["su"].packages[1].version) == -1) {
+		return true;
+	}
+	return false;
+}
+function And4(prefix) {
+	if (Plist5(prefix) &amp;&amp; Plist6(prefix)) {
+		return true;
+	}
+	my.result.message = system.localizedString('ERROR_150E5EC018');
+	return false;
+}
+function Plist5(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/System/Library/CoreServices/SystemVersion.plist');
+	if (!plist) {
+		return false;
+	}
+	var plistKeyValue = plist['ProductVersion'];
+	if (!plistKeyValue) {
+		return false;
+	}
+	if (system.compareVersions(plistKeyValue, '28.0') &gt;= 0) {
+		return false;
+	}
+	return true;
+}
+function Plist6(prefix) {
+	var plist = system.files.plistAtPath(prefix + '/System/Library/CoreServices/SystemVersion.plist');
+	if (!plist) {
+		return false;
+	}
+	var plistKeyValue = plist['ProductVersion'];
+	if (!plistKeyValue) {
+		return false;
+	}
+	if (system.compareVersions(plistKeyValue, '26.6') &lt; 0) {
+		return false;
+	}
+	return true;
+}
+function File7(prefix) {
+	if (system.files.fileExistsAtPath(prefix + '/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress') == 1) {
+		return true;
+	}
+	return false;
+}
+</script>
+    <localization>
+        <strings language="English">"SU_TITLE" = "Command Line Tools for Xcode 27.3";
+"SU_VERS" = "27.3";
+"SU_SERVERCOMMENT" = "For Desktop and Server systems";
+"SU_DESCRIPTION" = '(trimmed)';
+</strings>
+    </localization>
+    <pkg-ref id="com.apple.pkg.CLTools_Executables" installKBytes="1720645" version="27.3.0.0.1796019205"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS_LMOS" installKBytes="747954" version="27.3.0.0.1796019180"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS12" installKBytes="0" version="27.3.0.0.1796019151"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS13" installKBytes="0" version="27.3.0.0.1796019153"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS14" installKBytes="0" version="27.3.0.0.1796019159"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SwiftBackDeploy" installKBytes="197552" version="27.3.0.0.1796019163"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS_NMOS" installKBytes="934423" version="27.3.0.0.1796019182"/>
+    <pkg-ref id="com.apple.pkg.CLTools_macOS_SDK" installKBytes="0" version="27.3.0.0.1796019159"/>
+    <pkg-ref id="com.apple.pkg.CLTools_SDK_macOS110" installKBytes="0" version="27.3.0.0.1796019151"/>
+</installer-gui-script>

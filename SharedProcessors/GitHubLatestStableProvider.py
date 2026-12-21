@@ -22,8 +22,12 @@ import datetime
 import re
 from typing import Any, Dict, List, Tuple
 
-import autopkglib.github
-from autopkglib import APLooseVersion, Processor, ProcessorError
+import autopkglib.github  # ty: ignore[import-not-found]  # pylint: disable=import-error
+from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
+    APLooseVersion,
+    Processor,
+    ProcessorError,
+)
 
 __all__ = ["GitHubLatestStableProvider"]
 
@@ -93,20 +97,26 @@ class GitHubLatestStableProvider(Processor):
         },
         "asset_regex": {
             "required": False,
-            "description": ("If set, %url% is the first release asset whose filename "
-                            "matches this regex; no match is fatal. Omit for a "
-                            "version-only lookup."),
+            "description": (
+                "If set, %url% is the first release asset whose filename "
+                "matches this regex; no match is fatal. Omit for a "
+                "version-only lookup."
+            ),
         },
         "version_prefix": {
             "required": False,
-            "description": ("Only consider versions starting with this string, e.g. '6.' "
-                            "to stay on a major line. Compared after the tag prefix is "
-                            "stripped."),
+            "description": (
+                "Only consider versions starting with this string, e.g. '6.' "
+                "to stay on a major line. Compared after the tag prefix is "
+                "stripped."
+            ),
         },
         "tag_regex": {
             "required": False,
-            "description": ("Only consider tags matching this regex, for repos that tag "
-                            "more than one product, e.g. '^cli/v'."),
+            "description": (
+                "Only consider tags matching this regex, for repos that tag "
+                "more than one product, e.g. '^cli/v'."
+            ),
         },
         "include_prereleases": {
             "required": False,
@@ -115,8 +125,9 @@ class GitHubLatestStableProvider(Processor):
         },
         "allow_tags_fallback": {
             "required": False,
-            "description": ("Fall back to /tags when the repo publishes no Releases. "
-                            "Defaults to true."),
+            "description": (
+                "Fall back to /tags when the repo publishes no Releases. Defaults to true."
+            ),
             "default": True,
         },
         "releases_per_page": {
@@ -140,8 +151,7 @@ class GitHubLatestStableProvider(Processor):
         },
         "GITHUB_TOKEN_PATH": {
             "required": False,
-            "description": ("Token file path. The AutoPkg GITHUB_TOKEN preference wins "
-                            "over this."),
+            "description": ("Token file path. The AutoPkg GITHUB_TOKEN preference wins over this."),
             "default": "~/.autopkg_gh_token",
         },
     }
@@ -174,8 +184,9 @@ class GitHubLatestStableProvider(Processor):
         self.env["tag"] = winner["tag"]
         self.env["published_at"] = winner["published_at"]
         self.env["latest_stable_source"] = source
-        self.output("latest stable {} is {} (tag {}, via {})".format(
-            repo, version, winner["tag"], source))
+        self.output(
+            "latest stable {} is {} (tag {}, via {})".format(repo, version, winner["tag"], source)
+        )
 
         asset_regex = self.env.get("asset_regex")
         if asset_regex:
@@ -186,9 +197,7 @@ class GitHubLatestStableProvider(Processor):
         elapsed = datetime.datetime.now(datetime.timezone.utc) - started
         self.output("done in {:.1f}s".format(elapsed.total_seconds()))
 
-    def gather_candidates(
-        self, session: Any, repo: str
-    ) -> Tuple[List[Dict[str, Any]], str]:
+    def gather_candidates(self, session: Any, repo: str) -> Tuple[List[Dict[str, Any]], str]:
         """Releases first; tags only when the repo has published no Releases at all."""
         per_page = int(self.env.get("releases_per_page", DEFAULT_PER_PAGE))
         releases = self.fetch_json(session, "/repos/{}/releases".format(repo), per_page)
@@ -207,7 +216,8 @@ class GitHubLatestStableProvider(Processor):
             return candidates, "releases"
         if not truthy(self.env.get("allow_tags_fallback"), True):
             raise ProcessorError(
-                "{} publishes no Releases and allow_tags_fallback is off".format(repo))
+                "{} publishes no Releases and allow_tags_fallback is off".format(repo)
+            )
         tags = self.fetch_json(session, "/repos/{}/tags".format(repo), per_page)
         candidates = [
             {
@@ -240,6 +250,10 @@ class GitHubLatestStableProvider(Processor):
     ) -> Tuple[Dict[str, Any], str]:
         """Highest version among the stable, prefix-matching candidates."""
         tag_regex = self.env.get("tag_regex")
+        try:
+            tag_pattern = re.compile(str(tag_regex)) if tag_regex else None
+        except re.error as regex_error:
+            raise ProcessorError("Invalid tag_regex: {}".format(regex_error)) from regex_error
         version_prefix = str(self.env.get("version_prefix") or "")
         include_prereleases = truthy(self.env.get("include_prereleases"))
         rejected: Dict[str, int] = {"tag_regex": 0, "prerelease": 0, "prefix": 0, "unparsable": 0}
@@ -247,7 +261,7 @@ class GitHubLatestStableProvider(Processor):
 
         for candidate in candidates:
             tag = candidate["tag"]
-            if tag_regex and not re.search(str(tag_regex), tag):
+            if tag_pattern and not tag_pattern.search(tag):
                 rejected["tag_regex"] += 1
                 continue
             if not include_prereleases and self.is_prerelease(candidate):
@@ -263,16 +277,21 @@ class GitHubLatestStableProvider(Processor):
             ranked.append((APLooseVersion(version), candidate, version))
 
         # Generator inside join(): one "<count> <reason>" fragment per non-zero rejection
-        rejection_note = ", ".join(
-            "{} {}".format(count, why) for why, count in rejected.items() if count
-        ) or "none"
+        rejection_note = (
+            ", ".join("{} {}".format(count, why) for why, count in rejected.items() if count)
+            or "none"
+        )
         self.output("considered {}, rejected {}".format(len(ranked), rejection_note))
         if not ranked:
             raise ProcessorError(
                 "No stable version of {} survived filtering (prereleases {}, prefix '{}', "
                 "tag_regex '{}')".format(
-                    repo, "included" if include_prereleases else "excluded",
-                    version_prefix, tag_regex or ""))
+                    repo,
+                    "included" if include_prereleases else "excluded",
+                    version_prefix,
+                    tag_regex or "",
+                )
+            )
         # Sort on (version, tag): the tag is the tie-break so two tags carrying the same
         # version - shellcheck-py ships both v0.11.0.1 and a rebuild tagged v0.11.0.1-1 -
         # resolve the same way on every run instead of by API list order.
@@ -283,7 +302,9 @@ class GitHubLatestStableProvider(Processor):
             self.output(
                 "WARNING: {} tags carry version {} ({}); took {}. If the wrong one is "
                 "wanted, pin it with tag_regex.".format(
-                    len(tied), version, ", ".join(tied), winner["tag"]))
+                    len(tied), version, ", ".join(tied), winner["tag"]
+                )
+            )
         return winner, version
 
     def is_prerelease(self, candidate: Dict[str, Any]) -> bool:
@@ -301,23 +322,26 @@ class GitHubLatestStableProvider(Processor):
         if not assets:
             raise NoMatchingAssetError(
                 "{} {} has no release assets, so asset_regex '{}' cannot match. Tag-only "
-                "projects have nothing to download.".format(repo, winner["tag"], asset_regex))
+                "projects have nothing to download.".format(repo, winner["tag"], asset_regex)
+            )
         try:
             matched = [item for item in assets if re.search(asset_regex, str(item.get("name")))]
         except re.error as regex_error:
-            raise ProcessorError(
-                "Invalid asset_regex: {}".format(regex_error)) from regex_error
+            raise ProcessorError("Invalid asset_regex: {}".format(regex_error)) from regex_error
         if not matched:
             raise NoMatchingAssetError(
                 "No asset of {} {} matched '{}'. Assets present: {}".format(
-                    repo, winner["tag"], asset_regex,
-                    ", ".join(str(item.get("name")) for item in assets)))
+                    repo,
+                    winner["tag"],
+                    asset_regex,
+                    ", ".join(str(item.get("name")) for item in assets),
+                )
+            )
         chosen = matched[0]
         self.env["url"] = str(chosen.get("browser_download_url") or "")
         self.env["asset_url"] = str(chosen.get("url") or "")
         self.env["asset_filename"] = str(chosen.get("name") or "")
-        self.output("matched asset {} -> {}".format(
-            self.env["asset_filename"], self.env["url"]))
+        self.output("matched asset {} -> {}".format(self.env["asset_filename"], self.env["url"]))
 
 
 if __name__ == "__main__":
