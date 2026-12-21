@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Finds the highest-versioned Pro Video Formats product (ProVideoFormats.pkg and MXFPlugIns.pkg, about 30 MB for 3.2) in Apple's software update catalog and downloads every package it lists, plus Apple's .dist for the product, checking each package's size and digest against the catalog. Its version is the pkg-ref version, such as 3.2.1.1790272536, because SU_VERS (3.2) does not change with every release. The signatures are checked by the child recipe that builds the package.</string>
+	<string>Finds the highest-versioned Pro Video Formats product (ProVideoFormats.pkg and MXFPlugIns.pkg, about 9 MB for 3.2) in Apple's software update catalog and downloads every package it lists, plus Apple's .dist for the product, checking each package's size and digest against the catalog. Its version is the pkg-ref version, such as 3.2.1.1790272536, because SU_VERS (3.2) does not change with every release. The signatures are checked by the child recipe that builds the package.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.appleprovideoformats.download</string>
 	<key>Input</key>

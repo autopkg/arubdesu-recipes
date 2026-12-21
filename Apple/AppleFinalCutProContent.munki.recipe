@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Builds the Final Cut Pro Supplemental Content product from Apple's .dist and its component packages, and imports it into Munki with the .dist's macOS range and architectures.</string>
+	<string>Builds the Final Cut Pro Supplemental Content product from Apple's .dist and its component packages, and imports it into Munki with the .dist's architectures; the .dist gives no macOS range.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.munki.applefinalcutprocontent</string>
 	<key>Input</key>

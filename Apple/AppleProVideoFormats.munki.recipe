@@ -23,11 +23,15 @@
 			<key>developer</key>
 			<string>Apple Inc.</string>
 			<key>description</key>
-			<string>Apple's Pro Video Formats: the iPhone ProRes RAW plug-in and the codecs used in professional video workflows, such as ProRes RAW, Avid DNxHD and DNxHR decoding, AVC-Intra, XAVC, XF-AVC, XDCAM and MXF, for Final Cut Pro, Motion, Compressor and other applications that use them. Apple's .dist installs each part only on a Mac that can use it.</string>
+			<string>Apple's Pro Video Formats: the iPhone ProRes RAW plug-in and the codecs used in professional video workflows, such as ProRes RAW, Avid DNxHD and DNxHR decoding, AVC-Intra, XAVC, XF-AVC, XDCAM and MXF, for Final Cut Pro, Motion, Compressor and other applications that use them. Apple's .dist leaves out a part when the Mac already has a newer version of it.</string>
 			<key>display_name</key>
 			<string>Pro Video Formats</string>
 			<key>name</key>
 			<string>%NAME%</string>
+			<key>blocking_applications</key>
+			<array>
+				<string>Compressor</string>
+			</array>
 			<key>unattended_install</key>
 			<true/>
 		</dict>
