@@ -24,22 +24,11 @@
 	<array>
 		<dict>
 			<key>Processor</key>
-			<string>URLDownloader</string>
-			<key>Arguments</key>
-			<dict>
-				<key>url</key>
-				<string>%CATALOG_URL%</string>
-				<key>filename</key>
-				<string>software-update-catalog.sucatalog.gz</string>
-			</dict>
-		</dict>
-		<dict>
-			<key>Processor</key>
 			<string>com.github.arubdesu.shared/AppleSoftwareUpdateCatalogProvider</string>
 			<key>Arguments</key>
 			<dict>
-				<key>catalog_path</key>
-				<string>%pathname%</string>
+				<key>catalog_url</key>
+				<string>%CATALOG_URL%</string>
 				<key>package_filename</key>
 				<string>InstallAssistant.pkg</string>
 				<key>major_version</key>

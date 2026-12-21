@@ -1,6 +1,6 @@
 # Packages from Apple's software update catalog
 
-These recipes find packages in Apple's public software update catalog: the macOS installer (`InstallAssistant.pkg`), and the Command Line Tools component package (`CLTools_Executables.pkg`). From the latter, `AppleGit` packages Apple's own Git, with its keychain credential helper, so a Mac gets Git without the rest of the Command Line Tools.
+These recipes find packages in Apple's public software update catalog: the macOS installer (`InstallAssistant.pkg`), the Command Line Tools component package (`CLTools_Executables.pkg`), Safari for older macOS (`Safari<version><Codename>Auto.pkg`), and the Pro Video Formats and Final Cut Pro and Motion supplemental content products. From the Command Line Tools package, `AppleGit` packages Apple's own Git, with its keychain credential helper, so a Mac gets Git without the rest of the Command Line Tools.
 
 | Recipe | Identifier | What it does |
 | --- | --- | --- |
@@ -14,10 +14,14 @@ These recipes find packages in Apple's public software update catalog: the macOS
 | `AppleGit.pkg` | `com.github.autopkg.arubdesu-recipes.applegit.pkg` | builds a package of Apple's Git from the Command Line Tools, at `/opt/apple-git` |
 | `AppleGit.munki` | `com.github.autopkg.arubdesu-recipes.munki.applegit` | imports it into Munki |
 | `AppleGit.install` | `com.github.autopkg.arubdesu-recipes.install.applegit` | installs it on the build Mac |
+| `AppleSafari.download` | `com.github.autopkg.arubdesu-recipes.applesafari.download` | finds and downloads the highest Safari for one older macOS line, and its .dist; `--check` reports a new one |
+| `AppleProVideoFormats.download`, `.pkg`, `.munki`, `.install` | `com.github.autopkg.arubdesu-recipes.appleprovideoformats.download`, `.appleprovideoformats.pkg`, `.munki.appleprovideoformats`, `.install.appleprovideoformats` | downloads, rebuilds, imports or installs Pro Video Formats |
+| `AppleFinalCutProContent.download`, `.pkg`, `.munki`, `.install` | `com.github.autopkg.arubdesu-recipes.applefinalcutprocontent.download`, `.applefinalcutprocontent.pkg`, `.munki.applefinalcutprocontent`, `.install.applefinalcutprocontent` | downloads, rebuilds, imports or installs Final Cut Pro Supplemental Content |
+| `AppleMotionContent.download`, `.pkg`, `.munki`, `.install` | `com.github.autopkg.arubdesu-recipes.applemotioncontent.download`, `.applemotioncontent.pkg`, `.munki.applemotioncontent`, `.install.applemotioncontent` | downloads, rebuilds, imports or installs Motion Supplemental Content |
 
 ## The catalog
 
-Both download recipes take `CATALOG_URL`, which defaults to the merged catalog for macOS 27:
+Every download recipe that reads the catalog takes `CATALOG_URL`, which defaults to the merged catalog for macOS 27:
 
 ```text
 https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz
@@ -25,7 +29,7 @@ https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-1
 
 On 2026-10-22 it listed 21 macOS installers and 12 Command Line Tools products, the newest being Command Line Tools for Xcode 27.0 (product `082-83364`, posted 2026-09-09). The macOS 15 catalog listed the same 21 installers, but its newest Command Line Tools product was posted on 2025-05-28.
 
-A `URLDownloader` step fetches the catalog, so its ETag caching shows in the run like any other download, and `AppleSoftwareUpdateCatalogProvider` reads the saved file.
+`AppleSoftwareUpdateCatalogProvider` fetches the catalog itself from `catalog_url` into `downloads/software-update-catalog.sucatalog.gz` in the recipe's cache. Beside it, `software-update-catalog.sucatalog.gz.info.plist` holds the URL the copy came from and the server's `ETag` and `Last-Modified`. When the cached copy came from the same URL, curl sends them back as `If-None-Match` and `If-Modified-Since`, so an unchanged catalog comes back as a 304 and is not downloaded again. swscan.apple.com answers a matching `If-None-Match` with a full 200, and only `If-Modified-Since` gets a 304 from it (checked 2026-12-17). When `CATALOG_URL` changes, the first run downloads the new catalog in full: the cached copy's time sent to another catalog URL can get a 304 for a catalog that was never downloaded (checked 2026-12-18 with a cached macOS 15 catalog's time sent to the macOS 27 catalog). The headers are sent as `-H` rather than with curl's `-z`, because `-z` also discards a 200 whose `Last-Modified` is not newer than the cached file. It used to be a `URLDownloader` step, but then `download_changed` was true whenever Apple changed any product in the catalog, which is most weeks, and a `--check` reported the Command Line Tools as new each time.
 
 ## `AppleSoftwareUpdateCatalogProvider`
 
@@ -36,23 +40,30 @@ The processor is ported from [`legacy-files/process_uma.py`](https://github.com/
 
 Control flow:
 
-1. Read `catalog_path`, gzip-compressed or plain.
-2. Select every product with a package whose URL file name is `package_filename`.
-3. Fetch each product's English `.dist` with curl `--fail`. A failed fetch stops the run.
+1. Download the catalog from `catalog_url` with curl `--fail` and `--speed-time 30`, as `URLDownloader` uses, into a temporary name. Leave out the `--compressed` that `URLGetter` adds: swscan sends the catalog with `Content-Encoding: x-gzip`, and curl would store about 7 MB of decoded XML under the `.gz` name. Send `If-None-Match` and `If-Modified-Since` from the info plist only when the cached copy is there, is not empty, and the info plist names the same URL. A download replaces the cached copy and the info plist only when it reads as a catalog, a plist whose `Products` is a dictionary, so a failed or bad response leaves the last good copy. On a 304 read the cached copy, and if it cannot be read, download it again without either header. Or read `catalog_path`, a catalog already on disk. Either is gzip-compressed or plain, and exactly one is set.
+2. Select every product with a package whose URL file name is `package_filename`, or matches `package_regex` as a whole. Exactly one of the two is set.
+3. Fetch each product's English `.dist` with curl `--fail` and `--speed-time 30`. A failed fetch stops the run. When a `.dist`'s script declares the function its `<installation-check>` or `<volume-check>` names more than once, the last declaration is the one read, as in JavaScript. Only the first `<installation-check>` and `<volume-check>` elements are read; no `.dist` in the catalog has more than one.
 4. Read the title from `<title>`. A key such as the Command Line Tools' `SU_TITLE` is resolved through the `.dist`'s `<strings language="English">` table.
-5. Read the version and build from the `<auxinfo>` dictionary's `VERSION` and `BUILD` keys, which installer `.dist` files carry. With `pkg_ref_id` set, read the version from that `pkg-ref` instead, matching either its `id` or its `packageIdentifier`, because older Command Line Tools `.dist` files use the short id `CLTools_Executables`. A product whose `.dist` names no version is skipped with a message.
-6. Keep products whose version starts with `major_version`, when set, and whose title contains `title_contains`, when set.
-7. Choose the highest `APLooseVersion`, with the newer post date breaking a tie. Post date alone is wrong: on 2026-10-22 the newest-posted installer, posted after macOS 27.0.1, was macOS Sequoia 15.8.1.
+5. Read the version and build from the `<auxinfo>` dictionary's `VERSION` and `BUILD` keys, which installer `.dist` files carry. With `pkg_ref_id` set, read the version from that `pkg-ref` instead, matching either its `id` or its `packageIdentifier`, because older Command Line Tools `.dist` files use the short id `CLTools_Executables`. Without `pkg_ref_id` and without an `<auxinfo>` version, use the `.dist`'s `SU_VERS`, which is how Safari products are versioned. A product whose `.dist` names no version is skipped with a message.
+6. Drop betas, products whose title or `SU_VERS` has the word "beta", unless `include_betas` is true; each is logged. The release catalog still lists some: `042-32697`, "Command Line Tools beta 7 for Xcode", posted 2023-08-22. Then keep products whose version starts with `major_version`, when set, and whose title contains `title_contains`, when set.
+7. Choose the highest `APLooseVersion`. In a tie the build whose .dist allows the most Macs wins, then the newer post date. Apple posts installer builds for a few new Mac models at the general build's version minutes after it: on 2026-11-09 macOS 27.2.1 `142-52990` (26B131) listed more than 30 device IDs, then `142-54833` (26B8132) listed four and `142-52625` (26B7131) two. The count is the number of quoted IDs in the `.dist`'s `var supportedBoardIDs = [...]` and `var supportedDeviceIDs = [...]` lists, and a `.dist` without either list allows every Mac. A fleet with one of those new models needs the device-specific build, which this recipe does not import. Post date alone is wrong for products with several macOS lines: on 2026-10-22 the newest-posted installer, posted after macOS 27.0.1, was macOS Sequoia 15.8.1. With `choose_by` set to `post_date`, choose the most recently posted instead, for products with one line whose versions do not order releases.
+8. With `report_new_selection` true, compare the choice's product key and version with `apple_software_update_selection.plist` in the recipe's cache, which `AppleSoftwareUpdateProductDownloader` writes to a temporary name and renames once every package it downloads matches the catalog. When they differ, or there is no readable record, set `apple_software_update_catalog_provider_summary_result` with the title, version and product key, which AutoPkg prints as the new items of the run.
 
 | Input | Meaning |
 | --- | --- |
-| `catalog_path` | the downloaded catalog |
+| `catalog_url` | the catalog to download, `%CATALOG_URL%` in the download recipes |
+| `catalog_path` | instead of `catalog_url`, a catalog already on disk |
+| `report_new_selection` | report the chosen product only when it differs from the last one downloaded; every download recipe sets it except `MacOSInstallAssistant.download`, whose package `URLDownloader` reports a change itself |
 | `package_filename` | `InstallAssistant.pkg` or `CLTools_Executables.pkg` |
+| `package_regex` | instead of `package_filename`, a regular expression the whole file name must match, e.g. `CLTools_Executables(_Universal)?\.pkg` |
 | `major_version` | first version component to keep, e.g. `26`; empty keeps all |
 | `title_contains` | text the resolved title must contain |
 | `pkg_ref_id` | take the version from this `pkg-ref` instead of `<auxinfo>` |
+| `include_betas` | also consider betas; false by default |
+| `choose_by` | `version` (the default) or `post_date`; the Final Cut Pro and Motion content recipes use `post_date` |
+| `require_os_range` | fail unless the chosen product has both a macOS minimum and maximum; `AppleSafari.download` sets it |
 
-Outputs: `url`, `version`, `build` (empty when `pkg_ref_id` supplied the version), `title`, `product_key`, `post_date`, `package_size`, `dist_url`, `minimum_os_version` (the `min` of the .dist's `<allowed-os-versions>`), `maximum_os_version` (its exclusive `before` turned into an inclusive bound for Munki: 28.0 becomes 27.99, 15.4 becomes 15.3.99), `host_architectures` (the .dist's `hostArchitectures`, comma separated; Command Line Tools .dist files carry it, installer .dist files do not), `product_packages` (every package in the product, with its URL, size and digest), and `additional_pkginfo` (those bounds and architectures as Munki pkginfo keys, for `MunkiPkginfoMerger`).
+Outputs: `apple_software_update_catalog_provider_summary_result` (with `report_new_selection`, when the product is new), `url`, `package_filename` (the file name that matched, which the product downloader is given), `version`, `display_version` (the `.dist`'s `SU_VERS`, the short version Software Update shows, such as `27.3` where `version` is `27.3.0.0.1796019205`; `version` when there is no `SU_VERS`), `build` (empty when `pkg_ref_id` supplied the version), `title`, `product_key`, `post_date`, `package_size`, `dist_url`, `minimum_os_version` (the `min` of the .dist's `<allowed-os-versions>`), `maximum_os_version` (its exclusive `before` turned into an inclusive bound for Munki: 28.0 becomes 27.99, 15.4 becomes 15.3.99; a .dist without `<allowed-os-versions>`, such as Safari's, gives both bounds through the functions its `<installation-check>` and `<volume-check>` name, and only their comparisons of `system.version.ProductVersion`, or of a variable set from `my.target.systemVersion`, against a literal are read: `compareVersions(system.version.ProductVersion, '26.4') < 0` is a minimum of 26.4, `... '26.9') > 0` a maximum of 26.9, and a bound with more than one value is left empty), `host_architectures` (the .dist's `hostArchitectures`, comma separated; Command Line Tools .dist files carry it, installer .dist files do not), `product_packages` (every package in the product, with its URL, size and digest), and `additional_pkginfo` (those bounds and architectures as Munki pkginfo keys, for `MunkiPkginfoMerger`).
 
 On the 2026-10-22 catalog it chose Command Line Tools for Xcode 27.0, version `27.0.0.0.1788430756`, for macOS 26.6 or later on `arm64`; macOS 27 Golden Gate 27.0.1 (`26A434`) with no `major_version`; and macOS Tahoe 26.7.1 (`25G241`), installable from macOS 10.15, with `major_version` set to `26`.
 
@@ -60,13 +71,20 @@ On the 2026-10-22 catalog it chose Command Line Tools for Xcode 27.0, version `2
 
 `MacOSInstallAssistant.download`:
 
-1. `URLDownloader` saves the catalog as `software-update-catalog.sucatalog.gz`.
-2. `AppleSoftwareUpdateCatalogProvider` finds `InstallAssistant.pkg`, limited to `MAJOR_VERSION` when it is set.
-3. `URLDownloader` saves `InstallAssistant-<version>-<build>.pkg`, 15-18 GB.
-4. `EndOfCheckPhase`.
-5. `CodeSignatureVerifier` checks the package against Apple's Software Update chain: Software Update, Apple Software Update Certification Authority, Apple Root CA. Confirm that chain on the first real download; no installer package has been downloaded with this recipe yet.
+1. `AppleSoftwareUpdateCatalogProvider` fetches the catalog and finds `InstallAssistant.pkg`, limited to `MAJOR_VERSION` when it is set.
+2. `URLDownloader` saves `InstallAssistant-<version>-<build>.pkg`, 15-18 GB. Its `download_changed` is what a `--check` reports, so this recipe does not set `report_new_selection`.
+3. `EndOfCheckPhase`.
+4. `CodeSignatureVerifier` checks the package against Apple's Software Update chain: Software Update, Apple Software Update Certification Authority, Apple Root CA. Confirm that chain on the first real download; no installer package has been downloaded with this recipe yet.
 
-Installing the package puts `/Applications/Install macOS <name>.app` in place. It does not upgrade macOS; the installer application, or its `startosinstall`, does that. `MacOSInstallAssistant.munki` imports the package with `version` set to the macOS version and `minimum_os_version` set to the .dist's own minimum, says so in its description, and sets `unattended_install` to false.
+Installing the package puts `/Applications/Install macOS <name>.app` in place. It does not upgrade macOS; the installer application, or its `startosinstall`, does that. `MacOSInstallAssistant.munki` runs, in order:
+
+1. `MunkiPkginfoMerger` with the provider's `additional_pkginfo`: the .dist's `minimum_os_version`, and `maximum_os_version` and `supported_architectures` when the .dist sets them.
+2. `MunkiPkginfoMerger` with `version` set to the macOS version, `display_name` (`Install <title>`) and a description that names the version and build. These are merged here rather than written in the `pkginfo` Input, because AutoPkg substitutes Input before any processor has run: in the Input they were imported as the literal text `%version%`.
+3. `MunkiImporter`, with `unattended_install` false.
+
+The mergers run after the Input is applied, so an override's `pkginfo` cannot change `display_name`, `description`, `version` or the .dist's bounds; the other keys, such as `category` and `catalogs`, come from the override as usual. A pkginfo imported by the earlier recipe keeps the literal `%version%`, `%title%`, `%build%` and `%minimum_os_version%` in its `version`, `display_name`, `description` and `minimum_os_version`, and `MunkiImporter` skips a package already in the repo. Remove that pkginfo and its installer package from the repo once, then run the recipe again to import the installer with the values filled in.
+
+Munki decides whether the installer is present from its package receipt, so it does not notice when the application has been removed after the install. An `installs` item for the application would not work: Apple reuses the application's version across macOS releases. In the 2026-12-18 catalog, macOS 15.8.2 (`142-50013`, package 24.7.232) and 15.8.3 (`142-54123`, 24.7.241) both carry `Install macOS Sequoia.app` 20.8.12, and five macOS 27.1 installer builds carry 22.1.01. `MunkiImporter` matches a new package to an existing item by its `installs` applications, so it would skip importing the newer installer, and Munki would count the older application as the newer installer.
 
 Give each macOS line its own Munki override, setting both `MAJOR_VERSION` (for example `26`) and `NAME` (for example `MacOSInstallAssistant26`). Munki treats items with the same name as versions of one thing, so one shared name would replace the Tahoe installer with the macOS 27 installer.
 
@@ -87,10 +105,9 @@ The product in the catalog is nine component packages for 27.0, and the .dist pu
 
 `AppleCLTools.download`:
 
-1. `URLDownloader` saves the catalog.
-2. `AppleSoftwareUpdateCatalogProvider` finds the highest-versioned product carrying `CLTools_Executables.pkg`, with `pkg_ref_id` set to `com.apple.pkg.CLTools_Executables`, `title_contains` set to `Command Line Tools`, and `major_version` set to `MAJOR_VERSION` when it is not empty.
-3. `EndOfCheckPhase`. A `--check` stops here with the provider's `version` set and no package downloaded; its change flag comes from the catalog download, which changes whenever Apple updates any product. A full run goes on to the download and its size and digest checks.
-4. `AppleSoftwareUpdateProductDownloader` downloads every package the product lists, and its English .dist as `product.dist`, into `downloads/products/<product key>/`. Each package's size must match the catalog's `Size`, and the SHA-1 of its compressed xar table of contents must match `Digest`; that table of contents holds the checksum of every file in the package and is what Apple's signature covers. (`Digest` is not the SHA-1 of the whole file; the 27.0 `CLTools_Executables.pkg` confirmed this.) A package already present with the right size and digest is not downloaded again. Files the product no longer lists, and other products' folders, are removed. It sets `pathname` to `CLTools_Executables.pkg`, which `AppleGit` uses. With `DOWNLOAD_EXECUTABLES_ONLY` true, passed as `only_package_filename`, that is the only package downloaded: `AppleGit.pkg` sets it, because it unpacks nothing else and the other eight components were 181.5 MB of the 531.9 MB fetched for 27.0. `AppleCLTools.pkg` leaves it false, since `AppleSoftwareUpdateProductBuilder` needs every component. Each recipe has its own cache folder, so the next `AppleGit` run removes the components an earlier full download left there.
+1. `AppleSoftwareUpdateCatalogProvider` fetches the catalog and finds the highest-versioned product carrying `CLTools_Executables.pkg` or `CLTools_Executables_Universal.pkg` (`package_regex` `CLTools_Executables(_Universal)?\.pkg`; the Intel-capable 26.5 and 26.6 lines use the second name, every other line the first), with `pkg_ref_id` set to `com.apple.pkg.CLTools_Executables`, `title_contains` set to `Command Line Tools`, `major_version` set to `MAJOR_VERSION` when it is not empty, and `report_new_selection` true.
+2. `EndOfCheckPhase`. A `--check` stops here with the provider's `version` set and no package downloaded. It reports the product as new only when the product key or version differs from the last full download's, so it is quiet when Apple changes other products in the catalog, and it reports again when the recipe's cache is cleared. A full run goes on to the download and its size and digest checks.
+3. `AppleSoftwareUpdateProductDownloader` downloads every package the product lists, and its English .dist as `product.dist`, into `downloads/products/<product key>/`, each with curl `--fail` and `--speed-time 30` into a temporary name. Each package's size must match the catalog's `Size`, and the SHA-1 of its compressed xar table of contents must match `Digest`; that table of contents holds the checksum of every file in the package and is what Apple's signature covers. (`Digest` is not the SHA-1 of the whole file; the 27.0 `CLTools_Executables.pkg` confirmed this.) A package already present with the right size and digest is not downloaded again. Files the product no longer lists, and other products' folders, are removed. Before it removes another product's folder it removes the selection record, so a download that then fails leaves no record naming a product that is no longer on disk, and a check reports that product if the catalog returns to it. It sets `pathname` to the tools package the provider matched, which `AppleGit` uses. With `DOWNLOAD_EXECUTABLES_ONLY` true, passed as `only_package_filename`, that is the only package downloaded: `AppleGit.pkg` sets it, because it unpacks nothing else and the other eight components were 181.5 MB of the 531.9 MB fetched for 27.0. `AppleCLTools.pkg` leaves it false, since `AppleSoftwareUpdateProductBuilder` needs every component. Each recipe has its own cache folder, so the next `AppleGit` run removes the components an earlier full download left there. Once every package it fetched matches the catalog, it records the product key and version for the provider's `report_new_selection`; an `AppleGit` run records it after its one package, since that is all that recipe downloads.
 
 `AppleCLTools.pkg` runs `AppleSoftwareUpdateProductBuilder`:
 
@@ -100,17 +117,20 @@ The product in the catalog is nine component packages for 27.0, and the .dist pu
 
 A test with placeholder components carrying the 27.0 .dist's package names and identifiers built a product containing all nine, and `productbuild` reported "Supported OS versions: [Min: 26.6, Before: 28.0]". The `su` choice is visible only during an upgrade or while the install-on-demand flag file exists, but `installer -showChoicesXML` on the built product reported it hidden and still selected and enabled on this Mac, which has neither. So installing the product needs no flag file.
 
-`AppleCLTools.munki` runs `MunkiPkginfoMerger` with the provider's `additional_pkginfo`, then `MunkiImporter` on `%pkg_path%`. The pkginfo gets `minimum_os_version`, `maximum_os_version` and `supported_architectures` from the .dist, and receipts for all nine components, which are the receipts a Software Update install leaves. `AppleCLTools.install` runs `Installer` on `%pkg_path%`.
+`AppleCLTools.munki` runs `MunkiPkginfoMerger` with the provider's `additional_pkginfo`, a second `MunkiPkginfoMerger` with `version` set to `display_version` (`27.3`), then `MunkiImporter` on `%pkg_path%`. The description is in the `pkginfo` Input, so an override can change it; `version` and the .dist's `minimum_os_version`, `maximum_os_version` and `supported_architectures` are merged after the Input, so an override's `pkginfo` cannot change those. Items imported before this change carry the pkg-ref version (`27.3.0.0.1796019205`), which Munki sorts above the same release's short version, so such an item stays the newest until the next release is imported; nothing needs migrating. The pkginfo gets `minimum_os_version`, `maximum_os_version` and `supported_architectures` from the .dist, and receipts for all nine components, which are the receipts a Software Update install leaves. `AppleCLTools.install` runs `Installer` on `%pkg_path%`.
 
-To match `softwareupdate` across a fleet, make one override per Command Line Tools line, each with its own `MAJOR_VERSION` and the same `NAME`; Munki installs the highest version whose macOS range and architectures fit each Mac. On the 2026-10-22 catalog:
+To match `softwareupdate` across a fleet, make one override per Command Line Tools line, each with its own `MAJOR_VERSION` and the same `NAME`; Munki installs the highest version whose macOS range and architectures fit each Mac. On the 2026-12-17 catalog:
 
 | `MAJOR_VERSION` | Version | macOS | Architectures | Packages |
 | --- | --- | --- | --- | --- |
-| empty or `27` | 27.0.0.0.1788430756 | 26.6 to 27.99 | `arm64` | 9 |
+| empty or `27` | 27.3.0.0.1796019205 | 26.6 to 27.99 | `arm64` | 9 |
+| `26` | 26.6.0.0.1781586589 | 26.2 to 26.99 | `x86_64`, `arm64` | 9, tools in `CLTools_Executables_Universal.pkg` |
 | `16` | 16.4.0.0.1.1747106510 | 15.3 to 15.99 | `x86_64`, `arm64` | 9 |
 | `15` | 15.3.0.0.1.1708646388 | 14.0 to 15.3.99 | `x86_64`, `arm64` | 5 |
 
-Neither the macOS 27 nor the macOS 26 catalog has a line for macOS 26.0 to 26.5, so `softwareupdate` finds no Command Line Tools there either. Setting `NAME` to an existing item's name, such as `XcodeCLITools`, makes these pkginfos newer versions of it; a `nopkg` version left in the catalog stays the item on any macOS no line covers.
+All four were built and imported into one Munki repo on macOS 27.3 under AutoPkg 3.0.0, with versions `27.3`, `26.6`, `16.4` and `15.3`. The `26` line's `clang` is universal (`lipo -archs`: `x86_64 arm64`), so Intel Macs get working tools from it; no Intel Mac installed it. On macOS Sequoia 15.6.1, Munki 7.4.2 chose `16.4` from the four, installed all 9 receipts, and the next run saw it installed; `clang` (`clang-1700.0.13.5`) compiled and ran a test program. On a fresh macOS 27.3 Mac it chose `27.3`, and the installed tree matched the one Apple's Command Line Tools for Xcode 27.3 DMG installs, path for path and SHA-1 for SHA-1.
+
+The `26` line is the only one for Intel Macs on macOS 26, since 27.x is `arm64` only, and the only one for macOS 26.2 to 26.5. No line covers macOS 26.0 and 26.1, so `softwareupdate` finds no Command Line Tools there either. Setting `NAME` to an existing item's name, such as `XcodeCLITools`, makes these pkginfos newer versions of it; a `nopkg` version left in the catalog stays the item on any macOS no line covers.
 
 ## `AppleGit`
 
@@ -151,6 +171,52 @@ HTTPS with Apple's Git goes through `/usr/lib/libcurl.4.dylib`, whose default ba
 
 Whether Apple's license allows deploying Apple's Git across a fleet without the rest of the Command Line Tools is unresolved. The license in the Command Line Tools 27.0 `.dist` allows "only as many internal use copies of the Developer Software as reasonably necessary to use the Developer Software as permitted under this License" and distribution of "such copies only to your employees whose job duties require them to so use the Developer Software". Settle that before deploying `AppleGit` beyond testing.
 
+## `AppleSafari`
+
+Apple ships Safari for the macOS versions before the current one through the catalog, one product per Safari release and macOS line, each a single component package named after the version and the macOS codename. The provider takes the highest version for the line, so Sequoia gets 27.3 although the catalog still lists 26.6.1 for it. On 2026-12-17:
+
+| `SAFARI_MACOS` | Product | Safari | macOS range | `CFBundleVersion` | `softwareupdate` label |
+| --- | --- | --- | --- | --- | --- |
+| `Tahoe` (default) | `142-36201` | 27.3 | 26.4 to 26.9 | `21626.1.17.18.2` | `Safari27.3TahoeAuto-27.3` |
+| `Sequoia` | `142-43846` | 27.3 | 15.4 to 15.9 | `20626.1.17.18.2` | `Safari27.3SequoiaAuto-27.3` |
+| `Sonoma` | `140-79456` | 26.6.1 | 14.6 to 14.9 | `19624.5.1.18.3` | `Safari26.6.1SonomaAuto-26.6.1` |
+| `Ventura` | `093-01291` | 18.6 | 13.4 to 13.9 | `18621.3.11.19.1` | `Safari18.6VenturaAuto-18.6` |
+
+`AppleSafari.download`:
+
+1. `AppleSoftwareUpdateCatalogProvider` fetches the catalog and finds the highest Safari carrying a package matching `Safari[0-9.]+%SAFARI_MACOS%Auto\.pkg`, with `title_contains` `Safari` (the package pattern is what leaves out Safari Technology Preview, whose packages are `SafariAutoPackage.pkg` and `SafariTechPreviewPackage.pkg`), `require_os_range` true, so a product whose .dist gives no range stops the run, and `report_new_selection` true, so `--check` reports a new Safari for the line. Its version is the .dist's `SU_VERS`, such as `27.3`, and its range comes from the .dist's `InstallationCheck()` and `VolumeCheck()`, since it has no `<allowed-os-versions>`.
+2. `EndOfCheckPhase`.
+3. `AppleSoftwareUpdateProductDownloader` downloads the package and the .dist.
+
+There is no `.pkg`, `.munki` or `.install` recipe, because a package built from these cannot install on a Mac with System Integrity Protection on. The component's payload goes to `/Library/Apple/Safari` (a cryptex disk image that the postinstall grafts with `cryptegraft`; `/Applications/Safari.app` is a symbolic link into `/System/Cryptexes/App`), and `/Library/Apple` is SIP-restricted, so only an Apple-signed package may write there. Tested on macOS Sequoia 15.6.1 with SIP on:
+
+- The product rebuilt with `AppleSoftwareUpdateProductBuilder`, which is unsigned, fails in `shove` moving its files into `/Library/Apple` ("An unexpected error occurred while moving files to the final destination"), through `installer` and through Munki alike. The Command Line Tools and Pro Video Formats install to unrestricted folders, so their rebuilt products work.
+- The Apple-signed component on its own is refused because its `PackageInfo` sets `requires-distribution-check="true"` (`PKInstallErrorDomain` 109, "requires additional components and cannot be installed independently").
+- Apple's .dist beside the component, or a package holding only the Distribution with the component outside it, finds no software to install.
+- `softwareupdate --install Safari27.3SequoiaAuto-27.3` installed it in 8 seconds. The label is the package name without `.pkg`, a hyphen and `SU_VERS`; the other labels in the table follow that pattern but were not checked.
+
+So the way to deploy these is Software Update itself, for example a Munki `nopkg` item whose `postinstall_script` runs `softwareupdate --install` with that label, with an `installs` item for `/Applications/Safari.app` compared on `CFBundleVersion` (after the install above, Munki saw such an item as installed). The short version cannot be the check: Safari 27.3 for Tahoe and for Sequoia both have `CFBundleShortVersionString` 27.3. The `CFBundleVersion` is in the downloaded package: expand it, extract its payload, and read `System/Applications/Safari.app/Contents/Info.plist` from the disk image in `Library/Apple/Safari/Cryptex/`, which `Versioner` can read through. The image is named after the release (`142-28919-025.dmg` for Safari 27.3 for Sequoia), so find it by pattern, for example with `FileFinder` and `Library/Apple/Safari/Cryptex/*.dmg`. AutoPkg's `MunkiImporter` imports only packages, so such an item needs its own processor or a pkginfo kept by hand.
+
+Older lines are in the catalog too. `Monterey` (17.6, `062-47822`, 12.5 to 12.9) and `BigSur` (16.6.1, `042-27539`, 11.6 to 11.9) download, and carry a plain `Applications/Safari.app` rather than a cryptex image. `Catalina`, `Mojave` and `HighSierra` (15.6.1, 14.1.2 and 13.1.2) stop at the provider: their checks give two different minimums (`10.15` and `10.15.7` for Catalina), so with `require_os_range` the run ends rather than guess, and their .dist names `i386` as the host architecture.
+
+## Pro Video Formats, Final Cut Pro and Motion content
+
+Three more products Software Update offers to Macs with Apple's pro applications:
+
+| Recipe | Product on 2026-12-17 | Packages | Version | macOS |
+| --- | --- | --- | --- | --- |
+| `AppleProVideoFormats` | `093-49976`, Pro Video Formats 3.2 | `ProVideoFormats.pkg` and `MXFPlugIns.pkg`, about 9 MB | `3.2.1.1790272536` | 11.0.1 or later |
+| `AppleFinalCutProContent` | `047-27208`, Final Cut Pro X Supplemental Content | `FCPContent.pkg`, about 640 MB | `1.0.0.0.1.1769503355` | any |
+| `AppleMotionContent` | `047-27207`, Motion Supplemental Content | `MotionContent.pkg`, about 1.1 GB | `1.0.0.0.1.1769503355` | any |
+
+Each follows the `AppleCLTools` pattern: the provider matches the package by name with `report_new_selection` true, the downloader fetches every package and the .dist, `AppleSoftwareUpdateProductBuilder` rebuilds the product from Apple's .dist after checking each component's signature, and the munki recipe imports it in the `Video` category with `unattended_install` true and the .dist's macOS range, if it gives one, and architectures. As with `AppleCLTools.munki`, the description comes from the `pkginfo` Input and an override can change it, while `version` and the .dist's range and architectures are merged after it. The version is the `pkg-ref` version (`pkg_ref_id` `ProVideoFormats`, `FCPContent` and `MotionContent`), not `SU_VERS`: the current content products' `SU_VERS` is 1.0, and the 2019 Motion product's is 1.1, so it does not order releases.
+
+The content recipes choose by post date (`choose_by` `post_date`), because their versions do not order releases: the catalog still lists Motion Supplemental Content `041-98116`, posted 2019-10-23 with `hostArchitectures` `i386`, whose version `1.1.0.0.1.1191509119` is higher than the current `047-27207`'s `1.0.0.0.1.1769503355`. By version, the recipe imported the 2019 product. A Mac that still has the 2019 content's receipt will look to Munki as if it had a newer version than the current item; a Mac without either gets the current one.
+
+The Pro Video Formats .dist keeps its own logic in the built product: each of its two packages has an `active` condition (`canHasOtherCodecs`, `canHasProResRAWCodec`, `canHasMXFPlugins`) that guards against a downgrade: it is false when the Mac already has a newer `AppleAVCIntraCodec.bundle` (above 2.3.2.0), `AppleProResRAWCodec.bundle` (above 1.15.0.0) or `AppleMXFImport.bundle` (above 1.25.0.0), and the installer then leaves that package out. A package left out writes no receipt, and the Munki item checks both receipts. A newer Pro Video Formats install writes newer receipts, which Munki counts as installed, so this matters only on a Mac whose newer bundle came from somewhere else; there Munki offers the item on every run. `installs` items for the three bundles would not avoid that, since a bundle the installer left out can still be missing or older, and `MunkiImporter` would match a new release whose three bundles kept their versions to the existing item and skip importing it. The .dist's `<must-close>` names `com.apple.Compressor` and `com.apple.CompressorApp` for `MXFPlugIns.pkg`, and `installer` does not enforce it, so the pkginfo Input sets `blocking_applications` to `Compressor`. Munki matches that against the executable name of every running application, and then against `Compressor.app`, so an unattended install waits while Compressor is open; that the second edition's executable is also named Compressor has not been checked. The content products install only where their application is. Their `InstallationCheck()` passes any command-line install, but `VolumeCheck()` looks for the application by bundle identifier (`com.apple.FinalCut` or `com.apple.FinalCutApp` at 9.9 or later for the Final Cut Pro content, `com.apple.motionapp` or `com.apple.motionappApp` at 4.9 or later for Motion's). On a macOS 15.6.1 Mac without them, `installer` stops with "Cannot install on volume / because it is disabled", and Munki tries again on every run. In an override, set `update_for` to the Munki name of the application, so Munki installs the content when it processes that application's item from a manifest. Do not also list the content in `managed_installs`, which processes it on every Mac whether or not the application is there.
+
+Tested on macOS Sequoia 15.6.1 through Munki 7.4.2: Pro Video Formats 3.2 installed its codec bundles, such as `AppleProResRAWCodec.bundle` and `DNXDecoder.bundle`, in `/Library/Video/Professional Video Workflow Plug-Ins`, and both receipts, and the next run saw it installed. `blocking_applications` has not yet been tested through Munki on a Mac.
+
 ## Checks
 
 ```sh
@@ -168,10 +234,14 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 
 | Step | Condition |
 | --- | --- |
-| `URLDownloader` (catalog) | the catalog does not download |
-| `AppleSoftwareUpdateCatalogProvider` | the catalog is not a readable plist, gzip-compressed or plain |
+| `AppleSoftwareUpdateCatalogProvider` | the catalog does not download, or curl reports success without writing it |
+| | both or neither of `catalog_url` and `catalog_path` are set |
+| | a download is not a readable plist, gzip-compressed or plain, with a `Products` dictionary; the cached copy stays in place |
+| | after a 304, the cached copy cannot be read and neither can one download without `If-None-Match` and `If-Modified-Since`, or that download is answered with a 304 |
 | | a `.dist` fails to download or is not XML |
-| | no product carries `package_filename` with a version, `major_version` and `title_contains` that match |
+| | both or neither of `package_filename` and `package_regex` are set, or `package_regex` is not a valid regular expression |
+| | no product carries `package_filename` (or a match for `package_regex`) with a version, `major_version` and `title_contains` that match |
+| | `require_os_range` is set and the chosen product's .dist gives no macOS minimum or maximum |
 | `URLDownloader` (package), `AppleSoftwareUpdateProductDownloader` | a package or the .dist does not download, or a package's size or table-of-contents digest differs from the catalog |
 | `CodeSignatureVerifier` (package) | the package's signing chain is not Software Update, Apple Software Update Certification Authority, Apple Root CA |
 | `FlatPkgUnpacker`, `PkgPayloadUnpacker` | the package or its payload does not expand |
