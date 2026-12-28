@@ -33,6 +33,14 @@ from tests.support import (
     requested_urls,
     start_fake_curl,
 )
+from tests.test_apple_ipsw_provider import (
+    CURRENT_URL,
+    FEED_PATH,
+    FEED_URL,
+    IPAD_FILENAME,
+    ITUNES_PATH,
+    ITUNES_URL,
+)
 from tests.test_apple_software_update_catalog_provider import (
     CATALOG,
     CATALOG_LAST_MODIFIED,
@@ -394,6 +402,34 @@ class AppleRecipeTests(RecipeTestCase):
         self.assertEqual(
             run.steps, ["AppleSoftwareUpdateCatalogProvider", "URLDownloader", "EndOfCheckPhase"]
         )
+
+    def test_ipsw_download_follows_the_model(self) -> None:
+        add_route(self.fake, FEED_URL, FEED_PATH.read_bytes())
+        add_route(self.fake, ITUNES_URL, ITUNES_PATH.read_bytes())
+        # Each file's URL ends in its file name.
+        ipad_url = next(url for url in self.ipsw_urls() if url.endswith(IPAD_FILENAME))
+        for model, url in (("", CURRENT_URL), ("iPad13,8", ipad_url)):
+            with self.subTest(model=model):
+                add_route(self.fake, url, b"ipsw")
+                # A check finds the IPSW and stops before downloading it.
+                run = self.check("AppleIPSW.download", MODEL=model)
+                self.assertEqual(run.env["url"], url)
+                self.assertNotIn(url, requested_urls(self.fake))
+                self.assertEqual(run.steps, ["AppleIPSWProvider", "EndOfCheckPhase"])
+                # A full run downloads it.
+                cache_name = f"AppleIPSW.download-{model}"
+                run = run_recipe("AppleIPSW.download", self.base_env(cache_name), {"MODEL": model})
+                self.assertEqual(Path(run.env["pathname"]).name, url.rsplit("/", 1)[1])
+                self.assertIn("url_downloader_summary_result", run.summaries)
+                self.assertEqual(
+                    run.steps, ["AppleIPSWProvider", "EndOfCheckPhase", "URLDownloader"]
+                )
+
+    @staticmethod
+    def ipsw_urls() -> List[str]:
+        """Every FirmwareURL in the iTunes fixture."""
+        feed = plistlib.loads(ITUNES_PATH.read_bytes())
+        return re.findall(r"https://\S+?\.ipsw", repr(feed))
 
 
 class MunkiPkginfoTests(unittest.TestCase):

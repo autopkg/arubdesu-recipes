@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Finds the restore image (IPSW) Apple currently signs for MODEL, such as Mac17,2 or iPad13,8, and downloads it; autopkg run --check stops after finding it and downloads nothing. An empty MODEL follows the newest macOS IPSW for any Mac. Mac IPSWs come from Apple's mesu feed, iPhone and iPad IPSWs from iTunes' version feed. IPSWs are 10-26 GB.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.appleipsw.download</string>
+	<key>Input</key>
+	<dict>
+		<key>NAME</key>
+		<string>AppleIPSW</string>
+		<key>MODEL</key>
+		<string></string>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleIPSWProvider</string>
+			<key>Arguments</key>
+			<dict>
+				<key>model</key>
+				<string>%MODEL%</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>URLDownloader</string>
+			<key>Arguments</key>
+			<dict>
+				<key>url</key>
+				<string>%url%</string>
+				<key>filename</key>
+				<string>%filename%</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

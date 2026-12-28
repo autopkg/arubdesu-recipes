@@ -5,6 +5,7 @@ These recipes find packages in Apple's public software update catalog: the macOS
 | Recipe | Identifier | What it does |
 | --- | --- | --- |
 | `MacOSInstallAssistant.download` | `com.github.autopkg.arubdesu-recipes.macosinstallassistant.download` | downloads the highest-versioned macOS installer package and verifies its signature |
+| `AppleIPSW.download` | `com.github.autopkg.arubdesu-recipes.appleipsw.download` | downloads the IPSW Apple currently signs for `MODEL`, or the newest macOS IPSW when `MODEL` is empty |
 | `MacOSInstallAssistant.munki` | `com.github.autopkg.arubdesu-recipes.munki.macosinstallassistant` | imports it into Munki |
 | `MacOSInstallAssistant.install` | `com.github.autopkg.arubdesu-recipes.install.macosinstallassistant` | installs it on the build Mac |
 | `AppleCLTools.download` | `com.github.autopkg.arubdesu-recipes.applecltools.download` | downloads every component package of the highest-versioned Command Line Tools product, and its .dist |
@@ -217,9 +218,9 @@ The Pro Video Formats .dist keeps its own logic in the built product: each of it
 
 Tested on macOS Sequoia 15.6.1 through Munki 7.4.2: Pro Video Formats 3.2 installed its codec bundles, such as `AppleProResRAWCodec.bundle` and `DNXDecoder.bundle`, in `/Library/Video/Professional Video Workflow Plug-Ins`, and both receipts, and the next run saw it installed. `blocking_applications` has not yet been tested through Munki on a Mac.
 
-## Simulator runtimes
+## Simulator runtimes and IPSWs
 
-These come from another Apple feed rather than the software update catalog. They have a provider so far; their download, pkg and munki recipes come next.
+These come from other Apple feeds rather than the software update catalog. IPSWs have a download recipe. Simulator runtimes have a provider so far; their download, pkg and munki recipes come next.
 
 ### `AppleSimulatorRuntimeProvider`
 
@@ -235,6 +236,31 @@ Finds the newest simulator runtime for one platform, `platform` `iOS` (the defau
 8. Take the asset whose `Build` is the chosen build. It gives `url` (`__BaseURL` plus `__RelativePath`, an encrypted Apple Archive `.aar` on `updates.cdn-apple.com`), `sha256` and `sha1` (Pallas's base64 `_Measurement-SHA256` and `_Measurement`, as hex), `download_size`, `architectures` and `archive_decryption_key`, which `aea decrypt` takes. `filename` is `<platform>_<version>_<build>.aar`, such as `iOS_27.3_24C64.aar`.
 
 On 2026-12-23 the newest runtimes were iOS 27.3 (24C64, 9.0 GB), tvOS 27.3 (24K310), watchOS 27.3 (24S308, 3.96 GB) and visionOS 27.3 (24N310).
+
+### `AppleIPSWProvider`
+
+Finds the restore image (IPSW) Apple currently signs for a Mac, iPhone or iPad, from Apple's own feeds. Each feed is a plist that lists only the current release for each model, so older releases cannot be fetched from them. Control flow:
+
+1. Choose the feed. With `feed_url` set, read that. Otherwise read the Mac feed, `https://mesu.apple.com/assets/macos/com_apple_macOSIPSW/com_apple_macOSIPSW.xml`, when `model` is empty or starts with `Mac`, `iMac` or `VirtualMac`. That is the feed [munki/macadmin-scripts](https://github.com/munki/macadmin-scripts)' `getmacosipsws.py` reads. For any other model, such as `iPad13,8`, read iTunes' version feed, `https://itunes.apple.com/WebObjects/MZStore.woa/wa/com.apple.jingle.appserver.client.MZITunesClientCheck/version` (6.4 MB).
+2. Read the newest numbered section of `MobileDeviceSoftwareVersionsByVersion`: the Mac feed has only `1`, while iTunes' feed numbers its sections up to `17`. Each section's `MobileDeviceSoftwareVersions` holds one dictionary per model, each with one entry per build. The `Unknown` model's entry nests its `Restore` one level deeper, under `Universal`.
+3. Collect each image's SHA-1 (`FirmwareSHA1`) from every model that lists it. On 2026-12-23 the Mac feed listed `VirtualMac2,1` first, with no SHA-1, while the other 65 entries for the same image had one.
+4. With `model` set, keep only that model's entries.
+5. Choose the highest `ProductVersion`. When a new device ships with its own build of that version, the image more models list wins, so a build for one model is not chosen unless `model` names it.
+6. Set `url`, `filename`, `version`, `build` and `sha1`. If no model gives the image a SHA-1, stop, since the download could not be verified.
+
+On 2026-12-23 the Mac feed gave macOS 27.3.1 (26C91), `UniversalMac_27.3.1_26C91_Restore.ipsw`, 25.7 GB. For the M1 iPad Pro (`iPad13,4` and `iPad13,8`), iTunes' feed gave iPadOS 27.3.1 (24C101), `iPad_Pro_Spring_2021_27.3.1_24C101_Restore.ipsw`.
+
+Neither feed nor the `.ipsw` file is signed. The device checks each firmware image against a signature Apple's signing server makes for that device at restore, so a changed IPSW fails at restore, not at download. Before that, the only checks are TLS to Apple and the feed's SHA-1.
+
+### `AppleIPSW.download`
+
+Set `MODEL` to a model identifier, such as `iPad13,8`. Control flow:
+
+1. `AppleIPSWProvider` with `model` set to `MODEL` finds the IPSW, as above.
+2. `EndOfCheckPhase`: `autopkg run --check` stops here, so a check downloads nothing and logs the IPSW's version, build and URL. AutoPkg's `URLDownloader` has no mode that skips the download, and a check that ran it would download 10-26 GB for each new IPSW.
+3. `URLDownloader` downloads `url` to `filename` in the recipe's cache, or makes a conditional request when that file was downloaded before, so an unchanged IPSW is not downloaded again.
+
+The recipe does not yet check the downloaded file against the feed's `sha1`; check it with `shasum -a 1`.
 
 ## Checks
 
@@ -274,5 +300,8 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | | no runtime from Pallas matches the platform, `version` and `include_betas` |
 | | Pallas's answer is not a readable token, is not ES256 with an `x5c` chain, its chain does not lead to Apple Root CA - G3 or has expired, or its signature does not verify |
 | | Pallas's answer lists no asset for the chosen build, or the asset has no URL or no usable SHA-256 and SHA-1 |
+| `AppleIPSWProvider` | the feed does not download or is not a plist dictionary |
+| | the feed lists no IPSW, or none for `model` |
+| | no model gives the chosen image a SHA-1 |
 
 A product whose `.dist` names no version only logs a message.
