@@ -6,8 +6,9 @@ route's own exit code to stand in for a network failure. An unrouted URL answers
 
 Conditional requests follow swscan.apple.com: a route with last_modified answers a request whose
 -H If-Modified-Since is not older with 304, and -H If-None-Match, logged, never causes one.
---write-out prints %{http_code} after the body. With --compressed, a body the route sends with
-Content-Encoding gzip or x-gzip is written decoded, as curl does."""
+--write-out prints %{http_code} after the body, and --data is logged as the request's body.
+With --compressed, a body the route sends with Content-Encoding gzip or x-gzip is written decoded,
+as curl does."""
 
 import email.utils
 import gzip
@@ -54,6 +55,7 @@ def main() -> int:
         "if_modified_since": None,
         "if_none_match": None,
         "speed_time": None,
+        "data": None,
     }
     header_dump, fail, head_only, compressed = "", False, False, False
     write_out = ""
@@ -65,6 +67,8 @@ def main() -> int:
         following = arguments[index + 1] if index + 1 < len(arguments) else ""
         if argument == "--url":
             request["url"], index = following, index + 1
+        elif argument in ("-d", "--data"):
+            request["data"], index = following, index + 1
         elif argument == "--speed-time":
             request["speed_time"], index = following, index + 1
         elif argument in ("-o", "--output"):

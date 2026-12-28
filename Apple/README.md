@@ -217,6 +217,25 @@ The Pro Video Formats .dist keeps its own logic in the built product: each of it
 
 Tested on macOS Sequoia 15.6.1 through Munki 7.4.2: Pro Video Formats 3.2 installed its codec bundles, such as `AppleProResRAWCodec.bundle` and `DNXDecoder.bundle`, in `/Library/Video/Professional Video Workflow Plug-Ins`, and both receipts, and the next run saw it installed. `blocking_applications` has not yet been tested through Munki on a Mac.
 
+## Simulator runtimes
+
+These come from another Apple feed rather than the software update catalog. They have a provider so far; their download, pkg and munki recipes come next.
+
+### `AppleSimulatorRuntimeProvider`
+
+Finds the newest simulator runtime for one platform, `platform` `iOS` (the default), `tvOS`, `watchOS` or `visionOS`, and gets its download URL from Apple's asset service. No Apple ID is used. Control flow:
+
+1. Download Xcode's runtime index, `https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex`, the list Xcode's Settings > Components reads. It is a binary plist whose `downloadables` list has one entry per runtime build. On 2026-12-23 it had 451.
+2. Keep the platform's entries whose `downloadMethod` is `mobileAsset`: since iOS 18 every runtime is one, and 337 of the 451 were. Older runtimes are left out: 72 `.dmg` images on `download.developer.apple.com` need an Apple ID, and 42 are `.pkg` simulators from before iOS 16.
+3. Drop prereleases unless `include_betas` is set. The index names them beta or Release Candidate (`iOS 27.3 beta 2 Simulator Runtime`), and lists beta builds under `sdkToSeedMappings`. Either marks a prerelease.
+4. With `version` set, keep entries whose version is that or starts with it and a dot: `27` keeps 27.3, and `27.2` keeps 27.2 but not 27.20.
+5. Choose the highest version. Two release builds can share one: iOS 27.2 has 24B91016s and 24B8117. In the index's `sdkToSimulatorMappings`, both iOS 27.2 SDKs map to 24B91016s, while only the later device SDK 24B8118 maps to 24B8117, so the build more SDK builds map to wins. A remaining tie goes to the later index entry.
+6. POST to Pallas, `https://gdmf.apple.com/v2/assets`, with the macOS generic `AssetAudience` (`02d8e57e-dd1c-4090-aa50-b4ed2aef0062`), the platform's asset type (`com.apple.MobileAsset.iOSSimulatorRuntime`, `appleTVOSSimulatorRuntime`, `watchOSSimulatorRuntime` or `xrOSSimulatorRuntime`) and `RequestedBuild`. Pallas answers with a JSON Web Token, ES256-signed by the first certificate in its header's `x5c` chain: `Pallas ECDH SIGN PROD`, issued by `Apple System Integration CA 4`, issued by `Apple Root CA - G3`.
+7. Check the token before reading it, with macOS's `/usr/bin/openssl`, since AutoPkg's Python has no crypto library. `openssl verify` checks the `x5c` chain against `SharedProcessors/AppleRootCA-G3.pem` alone, a copy of Apple's root from `https://www.apple.com/certificateauthority/` (SHA-256 `63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79`), not the system trust store. LibreSSL 3.3.6's `openssl verify` reports a chain that ends at an untrusted root as `error 20 at 1 depth lookup:unable to get local issuer certificate`, then still prints `OK` and exits 0, so any `error` line also fails the check. Then `openssl dgst -sha256 -verify` checks the signature over the header and payload with the leaf certificate's public key. Pallas sends the signature DER-encoded; a 64-byte signature, as the JSON Web Signature standard defines ES256, is converted to DER first. Any failure stops the run. The archive itself is encrypted but not signed (Apple Encrypted Archive profile 1, `hkdf_sha256_aesctr_hmac__symmetric__none`), so this signature, which covers the archive's SHA-256, is what ties the download to Apple.
+8. Take the asset whose `Build` is the chosen build. It gives `url` (`__BaseURL` plus `__RelativePath`, an encrypted Apple Archive `.aar` on `updates.cdn-apple.com`), `sha256` and `sha1` (Pallas's base64 `_Measurement-SHA256` and `_Measurement`, as hex), `download_size`, `architectures` and `archive_decryption_key`, which `aea decrypt` takes. `filename` is `<platform>_<version>_<build>.aar`, such as `iOS_27.3_24C64.aar`.
+
+On 2026-12-23 the newest runtimes were iOS 27.3 (24C64, 9.0 GB), tvOS 27.3 (24K310), watchOS 27.3 (24S308, 3.96 GB) and visionOS 27.3 (24N310).
+
 ## Checks
 
 ```sh
@@ -250,5 +269,10 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | `FileCreator` | a `/usr/local/bin` wrapper, the paths entry or the manpaths entry cannot be written |
 | `AppleSoftwareUpdateProductBuilder` | the .dist cannot be read or names a package that is missing, a component fails its signature check, or `productbuild` fails |
 | `PkgCreator` | autopkgserver rejects the request |
+| `AppleSimulatorRuntimeProvider` | `platform` is not iOS, tvOS, watchOS or visionOS |
+| | the runtime index does not download, is not a plist, or has no `downloadables` list |
+| | no runtime from Pallas matches the platform, `version` and `include_betas` |
+| | Pallas's answer is not a readable token, is not ES256 with an `x5c` chain, its chain does not lead to Apple Root CA - G3 or has expired, or its signature does not verify |
+| | Pallas's answer lists no asset for the chosen build, or the asset has no URL or no usable SHA-256 and SHA-1 |
 
 A product whose `.dist` names no version only logs a message.
