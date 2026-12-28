@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Downloads the newest Downtimer build and imports it into Munki. The pkginfo version is the build stamp (CFBundleVersion, such as 20261226.0149), and installed copies are compared by CFBundleVersion, because CFBundleShortVersionString holds a commit, such as "0.1.0 (21b1e812)", and cannot order two builds of one version.</string>
+	<key>Identifier</key>
+	<string>com.github.arubdesu.munki.Downtimer</string>
+	<key>Input</key>
+	<dict>
+		<key>NAME</key>
+		<string>Downtimer</string>
+		<key>MUNKI_REPO_SUBDIR</key>
+		<string>apps/%NAME%</string>
+		<key>pkginfo</key>
+		<dict>
+			<key>catalogs</key>
+			<array>
+				<string>testing</string>
+			</array>
+			<key>category</key>
+			<string>Utilities</string>
+			<key>description</key>
+			<string>Downtimer is a macOS menubar app that says whether your Mac is current. Three squares answer for Apple's software, for third-party software and command-line tools, and for the git repositories you work in. Its Resolutions window lists each gap with the command that closes it.</string>
+			<key>developer</key>
+			<string>Allister Banks</string>
+			<key>display_name</key>
+			<string>Downtimer</string>
+			<key>name</key>
+			<string>%NAME%</string>
+			<key>supported_architectures</key>
+			<array>
+				<string>arm64</string>
+			</array>
+			<key>unattended_install</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.3</string>
+	<key>ParentRecipe</key>
+	<string>com.github.arubdesu.download.Downtimer</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Arguments</key>
+			<dict>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>version</key>
+					<string>%build%</string>
+				</dict>
+			</dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+		</dict>
+		<dict>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_path</key>
+				<string>%pathname%</string>
+				<key>repo_subdirectory</key>
+				<string>%MUNKI_REPO_SUBDIR%</string>
+				<key>version_comparison_key</key>
+				<string>CFBundleVersion</string>
+			</dict>
+			<key>Processor</key>
+			<string>MunkiImporter</string>
+		</dict>
+	</array>
+</dict>
+</plist>
