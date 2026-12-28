@@ -41,6 +41,11 @@ ITUNES_URL = (
 )
 IPAD_FILENAME = "iPad_Pro_Spring_2021_27.3.1_24C101_Restore.ipsw"
 IPAD_SHA1 = "a03fea1bf3d5514353b73e635d64f9aab6576578"
+# 26.6.2, which Apple's Mac feed no longer lists, as ipsw.me listed it on 2026-12-28.
+OLDER_URL = (
+    "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-75212/"
+    "A2A24B94-1FC1-45A3-93F7-C51B02AF1F4D/UniversalMac_26.6.2_25G83_Restore.ipsw"
+)
 
 
 def models(feed: Dict[str, Any]) -> Dict[str, Any]:
@@ -139,6 +144,32 @@ class IPSWProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ProcessorError, "lists no IPSW for model 'Mac17,2'"):
             self.run_provider(model="Mac17,2", feed_url=ITUNES_URL)
         self.assertEqual(requested_urls(self.fake), [ITUNES_URL])
+
+    def test_ipsw_url_skips_the_feeds(self) -> None:
+        cases = {
+            OLDER_URL: ("UniversalMac_26.6.2_25G83_Restore.ipsw", "26.6.2", "25G83"),
+            OLDER_URL.replace("UniversalMac_26.6.2_25G83", "iPhone15,2_18.0_22A3354"): (
+                "iPhone15,2_18.0_22A3354_Restore.ipsw",
+                "18.0",
+                "22A3354",
+            ),
+        }
+        for ipsw_url, expected in cases.items():
+            with self.subTest(ipsw_url=ipsw_url):
+                env = self.run_provider(ipsw_url=ipsw_url, model="iPad13,8")
+                self.assertEqual(
+                    (env["url"], env["filename"], env["version"], env["build"], env["sha1"]),
+                    (ipsw_url, *expected, ""),
+                )
+        self.assertEqual(requested_urls(self.fake), [])
+        for bad_url in (
+            OLDER_URL.replace("https:", "http:"),
+            OLDER_URL.replace("updates.cdn-apple.com", "updates.cdn-apple.com.example.net"),
+            OLDER_URL.replace("_Restore.ipsw", ".ipsw"),
+        ):
+            with self.subTest(bad_url=bad_url):
+                with self.assertRaisesRegex(ProcessorError, "ipsw_url must be an https URL"):
+                    self.run_provider(ipsw_url=bad_url)
 
     def test_stops_with_processor_error(self) -> None:
         with self.assertRaisesRegex(ProcessorError, "lists no IPSW for model 'Mac99,1'"):

@@ -21,6 +21,7 @@
 
 import os
 import plistlib
+import re
 from typing import Any, Dict, Iterator, Tuple
 from urllib.parse import urlparse
 from xml.parsers.expat import ExpatError
@@ -47,6 +48,13 @@ ITUNES_FEED_URL = (
 # Model identifiers the Mac feed lists: Mac16,1, MacBookPro18,3, Macmini9,1, iMac21,2 and
 # VirtualMac2,1. Any other model, such as iPad13,8, is read from iTunes' feed.
 MAC_MODEL_PREFIXES = ("Mac", "iMac", "VirtualMac")
+# An IPSW the feeds no longer list is taken only from Apple's CDN, named as Apple names them:
+# UniversalMac_26.6.2_25G83_Restore.ipsw or iPad_Pro_Spring_2021_27.3.1_24C101_Restore.ipsw.
+IPSW_HOST = "updates.cdn-apple.com"
+# Lazy prefix, then version and build, such as 26.6.2 and 25G83 or the beta build 25A5279m.
+IPSW_NAME = re.compile(
+    r"^[\w,]+?_(?P<version>\d+(?:\.\d+)+)_(?P<build>\d+[A-Z]\d+[a-z]?)_Restore\.ipsw$"
+)
 
 
 def restores(feed: Dict[str, Any]) -> Iterator[Tuple[str, Dict[str, Any]]]:
@@ -75,7 +83,8 @@ class AppleIPSWProvider(URLGetter):
     Each feed lists the current release for each model, so neither has older releases. The
     highest version wins. When a new device ships with its own build of that version, the build
     more models list wins, so a build for one model is not chosen; set model to get the build
-    for a particular device."""
+    for a particular device. For an older release, set ipsw_url to its URL on Apple's CDN; the
+    version and build then come from its file name, and no feed gives a SHA-1 for it."""
 
     description = __doc__
     input_variables = {
@@ -94,6 +103,14 @@ class AppleIPSWProvider(URLGetter):
                 "model, and iTunes' version feed for any other model."
             ),
         },
+        "ipsw_url": {
+            "required": False,
+            "default": "",
+            "description": (
+                f"An IPSW's https URL on {IPSW_HOST}, for a release the feeds no longer list. "
+                "Set, no feed is read and model and feed_url are ignored."
+            ),
+        },
     }
     output_variables = {
         "url": {"description": "The IPSW's URL."},
@@ -102,10 +119,28 @@ class AppleIPSWProvider(URLGetter):
         },
         "version": {"description": "The OS version, such as 27.3.1."},
         "build": {"description": "The OS build, such as 26C91 or 24C101."},
-        "sha1": {"description": "SHA-1 of the IPSW, in hex, from the feed."},
+        "sha1": {"description": "SHA-1 of the IPSW, in hex, from the feed. Empty for ipsw_url."},
     }
 
     def main(self) -> None:
+        ipsw_url = str(self.env.get("ipsw_url") or "")
+        if ipsw_url:
+            parsed_url = urlparse(ipsw_url)
+            filename = os.path.basename(parsed_url.path)
+            name_match = IPSW_NAME.match(filename)
+            if parsed_url.scheme != "https" or parsed_url.hostname != IPSW_HOST or not name_match:
+                raise ProcessorError(
+                    f"ipsw_url must be an https URL on {IPSW_HOST} ending in a name such as "
+                    f"UniversalMac_26.6.2_25G83_Restore.ipsw: {ipsw_url}"
+                )
+            self.env.update(
+                {"url": ipsw_url, "filename": filename, "sha1": "", **name_match.groupdict()}
+            )
+            self.output(
+                f"{self.env['version']} ({self.env['build']}) from ipsw_url; no feed lists it, "
+                f"so there is no SHA-1 to check: {ipsw_url}"
+            )
+            return
         model = str(self.env.get("model") or "")
         feed_url = str(self.env.get("feed_url") or "")
         if not feed_url:

@@ -239,24 +239,25 @@ On 2026-12-23 the newest runtimes were iOS 27.3 (24C64, 9.0 GB), tvOS 27.3 (24K3
 
 ### `AppleIPSWProvider`
 
-Finds the restore image (IPSW) Apple currently signs for a Mac, iPhone or iPad, from Apple's own feeds. Each feed is a plist that lists only the current release for each model, so older releases cannot be fetched from them. Control flow:
+Finds the restore image (IPSW) Apple currently signs for a Mac, iPhone or iPad, from Apple's own feeds. Each feed is a plist that lists only the current release for each model, so older releases cannot be fetched from them; `ipsw_url` names one of those instead. Control flow:
 
-1. Choose the feed. With `feed_url` set, read that. Otherwise read the Mac feed, `https://mesu.apple.com/assets/macos/com_apple_macOSIPSW/com_apple_macOSIPSW.xml`, when `model` is empty or starts with `Mac`, `iMac` or `VirtualMac`. That is the feed [munki/macadmin-scripts](https://github.com/munki/macadmin-scripts)' `getmacosipsws.py` reads. For any other model, such as `iPad13,8`, read iTunes' version feed, `https://itunes.apple.com/WebObjects/MZStore.woa/wa/com.apple.jingle.appserver.client.MZITunesClientCheck/version` (6.4 MB).
-2. Read the newest numbered section of `MobileDeviceSoftwareVersionsByVersion`: the Mac feed has only `1`, while iTunes' feed numbers its sections up to `17`. Each section's `MobileDeviceSoftwareVersions` holds one dictionary per model, each with one entry per build. The `Unknown` model's entry nests its `Restore` one level deeper, under `Universal`.
-3. Collect each image's SHA-1 (`FirmwareSHA1`) from every model that lists it. On 2026-12-23 the Mac feed listed `VirtualMac2,1` first, with no SHA-1, while the other 65 entries for the same image had one.
-4. With `model` set, keep only that model's entries.
-5. Choose the highest `ProductVersion`. When a new device ships with its own build of that version, the image more models list wins, so a build for one model is not chosen unless `model` names it.
-6. Set `url`, `filename`, `version`, `build` and `sha1`. If no model gives the image a SHA-1, stop, since the download could not be verified.
+1. With `ipsw_url` set, read no feed. Stop unless it is an `https` URL on `updates.cdn-apple.com` whose file name is in Apple's form, a prefix, the version, the build and `_Restore.ipsw`, such as `UniversalMac_26.6.2_25G83_Restore.ipsw` or `iPad_Pro_Spring_2021_27.3.1_24C101_Restore.ipsw`. Set `url` to it, `filename` to its file name, `version` and `build` from that name, and `sha1` to empty, since no feed lists it, and end. `model` and `feed_url` are ignored.
+2. Choose the feed. With `feed_url` set, read that. Otherwise read the Mac feed, `https://mesu.apple.com/assets/macos/com_apple_macOSIPSW/com_apple_macOSIPSW.xml`, when `model` is empty or starts with `Mac`, `iMac` or `VirtualMac`. That is the feed [munki/macadmin-scripts](https://github.com/munki/macadmin-scripts)' `getmacosipsws.py` reads. For any other model, such as `iPad13,8`, read iTunes' version feed, `https://itunes.apple.com/WebObjects/MZStore.woa/wa/com.apple.jingle.appserver.client.MZITunesClientCheck/version` (6.4 MB).
+3. Read the newest numbered section of `MobileDeviceSoftwareVersionsByVersion`: the Mac feed has only `1`, while iTunes' feed numbers its sections up to `17`. Each section's `MobileDeviceSoftwareVersions` holds one dictionary per model, each with one entry per build. The `Unknown` model's entry nests its `Restore` one level deeper, under `Universal`.
+4. Collect each image's SHA-1 (`FirmwareSHA1`) from every model that lists it. On 2026-12-23 the Mac feed listed `VirtualMac2,1` first, with no SHA-1, while the other 65 entries for the same image had one.
+5. With `model` set, keep only that model's entries.
+6. Choose the highest `ProductVersion`. When a new device ships with its own build of that version, the image more models list wins, so a build for one model is not chosen unless `model` names it.
+7. Set `url`, `filename`, `version`, `build` and `sha1`. If no model gives the image a SHA-1, stop, since the download could not be verified.
 
 On 2026-12-23 the Mac feed gave macOS 27.3.1 (26C91), `UniversalMac_27.3.1_26C91_Restore.ipsw`, 25.7 GB. For the M1 iPad Pro (`iPad13,4` and `iPad13,8`), iTunes' feed gave iPadOS 27.3.1 (24C101), `iPad_Pro_Spring_2021_27.3.1_24C101_Restore.ipsw`.
 
-Neither feed nor the `.ipsw` file is signed. The device checks each firmware image against a signature Apple's signing server makes for that device at restore, so a changed IPSW fails at restore, not at download. Before that, the only checks are TLS to Apple and the feed's SHA-1.
+Neither feed nor the `.ipsw` file is signed. The device checks each firmware image against a signature Apple's signing server makes for that device at restore, so a changed IPSW fails at restore, not at download. Before that, the only checks are TLS to Apple and the feed's SHA-1; for `ipsw_url`, TLS to `updates.cdn-apple.com` only.
 
 ### `AppleIPSW.download`
 
-Set `MODEL` to a model identifier, such as `iPad13,8`. Control flow:
+Set `MODEL` to a model identifier, such as `iPad13,8`. To download a release Apple's feeds no longer list, such as the last macOS 26 for a test VM, set `IPSW_URL` to its URL on `updates.cdn-apple.com`, for example with `autopkg run -k IPSW_URL=<url> AppleIPSW.download`. [ipsw.me](https://ipsw.me) lists those URLs. Control flow:
 
-1. `AppleIPSWProvider` with `model` set to `MODEL` finds the IPSW, as above.
+1. `AppleIPSWProvider` with `model` set to `MODEL` and `ipsw_url` to `IPSW_URL` finds the IPSW, as above.
 2. `EndOfCheckPhase`: `autopkg run --check` stops here, so a check downloads nothing and logs the IPSW's version, build and URL. AutoPkg's `URLDownloader` has no mode that skips the download, and a check that ran it would download 10-26 GB for each new IPSW.
 3. `URLDownloader` downloads `url` to `filename` in the recipe's cache, or makes a conditional request when that file was downloaded before, so an unchanged IPSW is not downloaded again.
 
@@ -300,7 +301,8 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | | no runtime from Pallas matches the platform, `version` and `include_betas` |
 | | Pallas's answer is not a readable token, is not ES256 with an `x5c` chain, its chain does not lead to Apple Root CA - G3 or has expired, or its signature does not verify |
 | | Pallas's answer lists no asset for the chosen build, or the asset has no URL or no usable SHA-256 and SHA-1 |
-| `AppleIPSWProvider` | the feed does not download or is not a plist dictionary |
+| `AppleIPSWProvider` | `ipsw_url` is not `https`, not on `updates.cdn-apple.com`, or its file name has no version and build |
+| | the feed does not download or is not a plist dictionary |
 | | the feed lists no IPSW, or none for `model` |
 | | no model gives the chosen image a SHA-1 |
 

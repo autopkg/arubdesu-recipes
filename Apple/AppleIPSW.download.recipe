@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Finds the restore image (IPSW) Apple currently signs for MODEL, such as Mac17,2 or iPad13,8, and downloads it; autopkg run --check stops after finding it and downloads nothing. An empty MODEL follows the newest macOS IPSW for any Mac. Mac IPSWs come from Apple's mesu feed, iPhone and iPad IPSWs from iTunes' version feed. IPSWs are 10-26 GB.</string>
+	<string>Finds the restore image (IPSW) Apple currently signs for MODEL, such as Mac17,2 or iPad13,8, and downloads it; autopkg run --check stops after finding it and downloads nothing. An empty MODEL follows the newest macOS IPSW for any Mac. Mac IPSWs come from Apple's mesu feed, iPhone and iPad IPSWs from iTunes' version feed. Set IPSW_URL to an IPSW's URL on updates.cdn-apple.com to download a release the feeds no longer list, such as an older macOS for a test VM. IPSWs are 10-26 GB.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.appleipsw.download</string>
 	<key>Input</key>
@@ -11,6 +11,8 @@
 		<key>NAME</key>
 		<string>AppleIPSW</string>
 		<key>MODEL</key>
+		<string></string>
+		<key>IPSW_URL</key>
 		<string></string>
 	</dict>
 	<key>MinimumVersion</key>
@@ -24,6 +26,8 @@
 			<dict>
 				<key>model</key>
 				<string>%MODEL%</string>
+				<key>ipsw_url</key>
+				<string>%IPSW_URL%</string>
 			</dict>
 		</dict>
 		<dict>
