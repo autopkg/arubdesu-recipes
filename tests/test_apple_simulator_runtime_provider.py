@@ -4,10 +4,12 @@ and real Pallas answers for three of its builds, served by the fake curl."""
 import base64
 import calendar
 import copy
+import fcntl
 import json
 import plistlib
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
@@ -127,7 +129,13 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
         """Makes the test root the only trusted one, for answers sign_token signs."""
         make_test_ca(self.temp_path)
         root_patch = mock.patch.dict(
-            PROCESSOR_GLOBALS, {"APPLE_ROOT_CA_G3": self.temp_path / "root.pem", "VERIFY_AT": None}
+            PROCESSOR_GLOBALS,
+            {
+                "APPLE_ROOT_CA_G3": self.temp_path / "root.pem",
+                "VERIFY_AT": None,
+                "PALLAS_SIGNER": "CN=Test Pallas",
+                "PALLAS_ISSUER": "CN=Test Root",
+            },
         )
         root_patch.start()
         self.addCleanup(root_patch.stop)
@@ -175,6 +183,9 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
         self.assertEqual(env["download_size"], asset["_DownloadSize"])
         self.assertEqual(env["archive_decryption_key"], asset["ArchiveDecryptionKey"])
         self.assertEqual(env["architectures"], "arm64")
+        self.assertEqual(env["additional_pkginfo"], {"supported_architectures": ["arm64"]})
+        # The second of the index's iOS 27.3 builds, after beta 2.
+        self.assertEqual(env["package_version"], "27.3.0.2")
         self.assertEqual(
             self.pallas_request(),
             {
@@ -197,13 +208,25 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
         # 24B114 is the Release Candidate.
         env = self.run_provider("24B91016s", version="27.2")
         self.assertEqual(env["build"], "24B91016s")
+        # After the release candidate and 24B8117, as the ranking prefers it, so Munki agrees.
+        self.assertEqual(env["package_version"], "27.2.0.3")
         # The same with 24B8117 listed after it, so index order alone would pick 24B8117.
         index = copy.deepcopy(INDEX)
         index["downloadables"].sort(
             key=lambda runtime: runtime["simulatorVersion"]["buildUpdate"] == "24B8117"
         )
         env = self.run_provider("24B91016s", version="27.2", index_url=self.route_index(index))
-        self.assertEqual(env["build"], "24B91016s")
+        self.assertEqual((env["build"], env["package_version"]), ("24B91016s", "27.2.0.3"))
+        # A prerelease that more SDK builds map to still loses to the release, and numbers below it.
+        index = copy.deepcopy(INDEX)
+        index["sdkToSimulatorMappings"] += [
+            {"sdkBuildUpdate": f"99Z{number}", "simulatorBuildUpdate": "24B114"}
+            for number in range(5)
+        ]
+        env = self.run_provider(
+            "24B91016s", version="27.2", include_betas=True, index_url=self.route_index(index)
+        )
+        self.assertEqual((env["build"], env["package_version"]), ("24B91016s", "27.2.0.3"))
 
     def test_version_matches_whole_components(self) -> None:
         with self.assertRaisesRegex(
@@ -213,6 +236,15 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ProcessorError, "version '2'"):
             self.run_provider("24C64", version="2")
         self.assertEqual(self.run_provider("24C64", version="27")["build"], "24C64")
+        # A three-part version matches the two-part spelling too.
+        self.assertEqual(self.run_provider("24C64", version="27.3.0")["build"], "24C64")
+        # The index spelling 27.3.0 matches Pallas's signed 27.3.
+        index = copy.deepcopy(INDEX)
+        for runtime in index["downloadables"]:
+            if runtime["simulatorVersion"]["buildUpdate"] == "24C64":
+                runtime["simulatorVersion"]["version"] = "27.3.0"
+        env = self.run_provider("24C64", version="27.3.0", index_url=self.route_index(index))
+        self.assertEqual((env["build"], env["version"]), ("24C64", "27.3.0"))
 
     def test_prereleases_need_include_betas(self) -> None:
         # The beta 2 and a seed build given a higher version than the release.
@@ -232,6 +264,123 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
             self.run_provider("24C64", index_url=self.route_index(index))["build"], "24C64"
         )
 
+    def test_choosing_and_numbering_share_one_order(self) -> None:
+        # Prereleases only: the later one wins and has the higher number, even when more SDK
+        # builds map to the earlier one.
+        index = copy.deepcopy(INDEX)
+        for runtime in index["downloadables"]:
+            if runtime["simulatorVersion"]["buildUpdate"] == "24C64":
+                runtime["name"] = "iOS 27.3 beta 3 Simulator Runtime"
+        index["sdkToSimulatorMappings"] += [
+            {"sdkBuildUpdate": f"99Z{number}", "simulatorBuildUpdate": "24C5049d"}
+            for number in range(3)
+        ]
+        env = self.run_provider(
+            "24C64", version="27.3", include_betas=True, index_url=self.route_index(index)
+        )
+        self.assertEqual((env["build"], env["package_version"]), ("24C64", "27.3.0.2"))
+        # Releases with equal SDK counts listed A, B, A: A's last place wins, so A is numbered
+        # above B.
+        index = copy.deepcopy(INDEX)
+        release = next(
+            runtime
+            for runtime in index["downloadables"]
+            if runtime["simulatorVersion"]["buildUpdate"] == "24C64"
+        )
+        other = copy.deepcopy(release)
+        other["simulatorVersion"]["buildUpdate"] = "24C70"
+        index["downloadables"] += [other, copy.deepcopy(release)]
+        index["sdkToSimulatorMappings"] = [
+            mapping
+            for mapping in index["sdkToSimulatorMappings"]
+            if mapping.get("simulatorBuildUpdate") not in ("24C64", "24C70")
+        ]
+        env = self.run_provider("24C64", version="27.3", index_url=self.route_index(index))
+        self.assertEqual((env["build"], env["package_version"]), ("24C64", "27.3.0.3"))
+        # A release listed again as an RC keeps its release name, and 27.3.0 is the same
+        # version as 27.3.
+        candidate = copy.deepcopy(release)
+        candidate["name"] = "iOS 27.3 Release Candidate Simulator Runtime"
+        spelled = copy.deepcopy(other)
+        spelled["simulatorVersion"]["buildUpdate"] = "24C71"
+        spelled["simulatorVersion"]["version"] = "27.3.0"
+        index["downloadables"] += [spelled, candidate]
+        env = self.run_provider(
+            "24C64", version="27.3", include_betas=True, index_url=self.route_index(index)
+        )
+        self.assertEqual(
+            (env["build"], env["runtime_name"], env["package_version"]),
+            ("24C64", "iOS 27.3 Simulator Runtime", "27.3.0.4"),
+        )
+
+    def test_numbers_are_kept_across_runs(self) -> None:
+        numbers_path = self.temp_path / "package-versions.json"
+
+        def run_with(numbers: Any) -> str:
+            if numbers is not None:
+                numbers_path.write_text(json.dumps(numbers), encoding="utf-8")
+            return str(
+                self.run_provider("24C64", RECIPE_CACHE_DIR=str(self.temp_path))["package_version"]
+            )
+
+        # The first run numbers from the index, and records it; a rerun keeps it.
+        self.assertEqual(run_with(None), "27.3.0.2")
+        self.assertEqual(json.loads(numbers_path.read_text()), {"iOS 27.3.0": {"24C64": 2}})
+        self.assertEqual(run_with(None), "27.3.0.2")
+        # A number given earlier is kept, even where the index alone would give another.
+        self.assertEqual(run_with({"iOS 27.3.0": {"24C64": 7}}), "27.3.0.7")
+        # Another build of the version already has a higher number, as when an SDK mapping made
+        # it win for a while: the winner gets a new, higher one rather than its old one.
+        self.assertEqual(run_with({"iOS 27.3.0": {"24C64": 2, "24C70": 3}}), "27.3.0.4")
+        self.assertEqual(
+            json.loads(numbers_path.read_text()), {"iOS 27.3.0": {"24C64": 4, "24C70": 3}}
+        )
+        # A build never seen gets one higher than any so far; other versions do not count.
+        self.assertEqual(
+            run_with({"iOS 27.3.0": {"24C70": 5}, "iOS 27.2.0": {"24B8117": 9}}), "27.3.0.6"
+        )
+        for numbers in (
+            "not json",
+            ["24C64"],
+            {"iOS 27.3.0": {"24C64": "2"}},
+            {"iOS 27.3.0": {"24C64": True}},
+            {"iOS 27.3.0": {"24C64": 0}},
+        ):
+            with self.subTest(numbers=numbers):
+                numbers_path.write_text(
+                    numbers if isinstance(numbers, str) else json.dumps(numbers), encoding="utf-8"
+                )
+                with self.assertRaisesRegex(ProcessorError, "package-versions.json"):
+                    self.run_provider("24C64", RECIPE_CACHE_DIR=str(self.temp_path))
+
+    def test_number_file_is_locked_and_failed_writes_cleaned_up(self) -> None:
+        numbers_path = self.temp_path / "package-versions.json"
+        provider = PROCESSOR()
+        results: List[int] = []
+        # A second run waits for the first to finish with the file.
+        with open(self.temp_path / "package-versions.json.lock", "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            waiting = threading.Thread(
+                target=lambda: results.append(
+                    provider.kept_number(numbers_path, "iOS 27.3.0", "24C64", 2)
+                )
+            )
+            waiting.start()
+            waiting.join(0.5)
+            self.assertTrue(waiting.is_alive())
+            numbers_path.write_text(json.dumps({"iOS 27.3.0": {"24C70": 3}}), encoding="utf-8")
+        waiting.join(5)
+        # It read the file as the first run left it, so 24C64 is numbered above 24C70.
+        self.assertEqual(results, [4])
+        # A failed rename stops the run and leaves no partial file.
+        with mock.patch.object(Path, "replace", side_effect=OSError(28, "No space left")):
+            with self.assertRaisesRegex(ProcessorError, "Cannot write .*No space left"):
+                provider.kept_number(numbers_path, "iOS 27.3.0", "24C80", 1)
+        self.assertEqual(
+            sorted(path.name for path in self.temp_path.glob("package-versions.json*")),
+            ["package-versions.json", "package-versions.json.lock"],
+        )
+
     def test_apple_id_and_package_runtimes_are_skipped(self) -> None:
         # watchOS 10.5 is an Apple ID-gated .dmg, and iOS 15.5 an old .pkg simulator.
         with self.assertRaisesRegex(ProcessorError, "no watchOS runtime"):
@@ -242,6 +391,10 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
     def test_stops_with_processor_error(self) -> None:
         with self.assertRaisesRegex(ProcessorError, "platform must be one of"):
             self.run_provider("24C64", platform="macOS")
+        # A token whose header and payload are JSON but not objects.
+        self.route_token("W10.W10.AA")
+        with self.assertRaisesRegex(ProcessorError, "not JSON objects"):
+            self.run_default()
         # Pallas answering for another build than the one asked for.
         with self.assertRaisesRegex(ProcessorError, "lists no .* asset for build 24C64"):
             self.run_provider("24K310")
@@ -268,6 +421,102 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
                 with self.assertRaisesRegex(ProcessorError, message):
                     self.run_default()
 
+    def test_asset_with_wrong_checksum_size_or_version(self) -> None:
+        self.use_test_ca()
+        asset = pallas_assets("24C64")
+        for key, value, message in (
+            # An empty digest would let SHA256Checksum compare the file with nothing.
+            ("_Measurement-SHA256", "", "0-byte SHA-256"),
+            ("_Measurement", "AAAA", "3-byte SHA-1"),
+            ("_Measurement-SHA256", "not base64!", "no usable checksum"),
+            ("SimulatorVersion", "27.2", "index gives version 27.3 for 24C64, but Pallas"),
+            ("SimulatorVersion", None, "index gives version 27.3 for 24C64, but Pallas"),
+            ("_Measurement", None, "no usable checksum"),
+            # Architectures reach Munki's pkginfo, so only a list of the two it takes passes.
+            ("Architectures", "x86_64", "architectures 'x86_64'"),
+            ("Architectures", ['arm64"; touch /tmp/x; "'], "not a list of arm64 and x86_64"),
+            ("Architectures", [["arm64"]], "not a list of arm64 and x86_64"),
+            ("Architectures", False, "not a list of arm64 and x86_64"),
+            ("__BaseURL", 7, "no URL as text"),
+            ("__BaseURL", "", "not an https URL"),
+            ("__BaseURL", "http://updates.cdn-apple.com/", "not an https URL"),
+            ("__BaseURL", "https://:443/", "not an https URL"),
+            ("_DownloadSize", [], "no usable size"),
+            ("_DownloadSize", 2.9, "no usable size"),
+            ("_DownloadSize", "9GB", "no usable size"),
+            # Another asset type's signed answer for the same build is not this runtime's.
+            ("AssetType", "com.apple.MobileAsset.MacSoftwareUpdate", "lists no com.apple"),
+        ):
+            with self.subTest(key=key, value=value):
+                changed = {name: field for name, field in asset.items() if name != key}
+                if value is not None:
+                    changed[key] = value
+                self.route_token(sign_token(self.temp_path, {"Assets": [changed]}))
+                with self.assertRaisesRegex(ProcessorError, message):
+                    self.run_default()
+        # A signed answer whose Assets is not a list.
+        self.route_token(sign_token(self.temp_path, {"Assets": 42}))
+        with self.assertRaisesRegex(ProcessorError, "lists no .* asset for build 24C64"):
+            self.run_default()
+
+    def test_architectures_only_from_the_signed_asset(self) -> None:
+        self.use_test_ca()
+        # As for 18.x runtimes: Pallas gives none, so the unsigned index's list is not used.
+        asset = pallas_assets("24C64")
+        del asset["Architectures"]
+        index = copy.deepcopy(INDEX)
+        for runtime in index["downloadables"]:
+            runtime["architectures"] = ["x86_64"]
+        index_url = self.route_index(index)
+        self.route_token(sign_token(self.temp_path, {"Assets": [asset]}))
+        env = run_processor(
+            PROCESSOR, {"CURL_PATH": self.fake.curl_path, "verbose": 0, "index_url": index_url}
+        )
+        self.assertEqual((env["architectures"], env["additional_pkginfo"]), ("", {}))
+
+    def test_package_version_counts_prereleases_first_and_each_build_once(self) -> None:
+        # As in iOS 26.2's real entries: each build listed twice, the RC after the release.
+        index = copy.deepcopy(INDEX)
+        release = next(
+            runtime
+            for runtime in index["downloadables"]
+            if runtime["simulatorVersion"]["buildUpdate"] == "24C64"
+        )
+        beta = next(
+            runtime
+            for runtime in index["downloadables"]
+            if runtime["simulatorVersion"]["buildUpdate"] == "24C5049d"
+        )
+        candidate = {
+            **copy.deepcopy(beta),
+            "name": "iOS 27.3 Release Candidate Simulator Runtime",
+            "simulatorVersion": {"buildUpdate": "24C60", "version": "27.3"},
+        }
+        index["downloadables"] = [
+            runtime for runtime in index["downloadables"] if runtime not in (release, beta)
+        ] + [beta, beta, release, release, candidate, candidate]
+        # An entry with no build is skipped, as it is when choosing.
+        index["downloadables"].append(
+            {**copy.deepcopy(beta), "simulatorVersion": {"version": "27.3"}}
+        )
+        env = self.run_provider("24C64", version="27.3", index_url=self.route_index(index))
+        self.assertEqual((env["build"], env["package_version"]), ("24C64", "27.3.0.3"))
+
+    def test_unexpected_index_version_or_build_stops(self) -> None:
+        for field, value in (
+            ("version", '27.3"; touch /tmp/x; "'),
+            ("buildUpdate", "24C64 x"),
+            # Four parts would number 27.3.0.1.1 below an earlier 27.3.0.2.
+            ("version", "27.3.0.1"),
+        ):
+            with self.subTest(field=field, value=value):
+                index = copy.deepcopy(INDEX)
+                for runtime in index["downloadables"]:
+                    runtime["simulatorVersion"][field] = value
+                index_url = self.route_index(index)
+                with self.assertRaisesRegex(ProcessorError, "unexpected version"):
+                    self.run_provider("24C64", index_url=index_url, platform="iOS")
+
     def test_answer_signed_by_the_trusted_root_is_read(self) -> None:
         self.use_test_ca()
         payload = {"Assets": [pallas_assets("24C64")]}
@@ -275,6 +524,38 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
             with self.subTest(raw_signature=raw_signature):
                 self.route_token(sign_token(self.temp_path, payload, raw_signature))
                 self.assertEqual(self.run_default()["build"], "24C64")
+        # Another certificate under the trusted root, such as a third party's developer one.
+        for name, value in (
+            ("PALLAS_SIGNER", "CN=Pallas ECDH SIGN PROD,O=Apple Inc.,C=US"),
+            ("PALLAS_ISSUER", "CN=Apple System Integration CA 4"),
+        ):
+            with self.subTest(name=name), mock.patch.dict(PROCESSOR_GLOBALS, {name: value}):
+                with self.assertRaisesRegex(ProcessorError, "Test Pallas.*not by Apple's Pallas"):
+                    self.run_default()
+
+    def test_certificate_names_from_libressl_or_openssl(self) -> None:
+        # The real Pallas leaf as LibreSSL 3.3.6 prints it, and as OpenSSL 3 does.
+        libressl = (
+            "subject= C=US,O=Apple Inc.,CN=Pallas ECDH SIGN PROD\n"
+            "issuer= C=US,O=Apple Inc.,OU=Apple Certification Authority,"
+            "CN=Apple System Integration CA 4\n"
+        )
+        openssl = (
+            "subject=CN=Pallas ECDH SIGN PROD,O=Apple Inc.,C=US\n"
+            "issuer=CN=Apple System Integration CA 4,OU=Apple Certification Authority,"
+            "O=Apple Inc.,C=US\n"
+        )
+        expected = {
+            "subject": PROCESSOR_GLOBALS["name_parts"](PROCESSOR_GLOBALS["PALLAS_SIGNER"]),
+            "issuer": PROCESSOR_GLOBALS["name_parts"](PROCESSOR_GLOBALS["PALLAS_ISSUER"]),
+        }
+        for output in (libressl, openssl):
+            self.assertEqual(PROCESSOR_GLOBALS["certificate_names"](output), expected)
+        # An escaped comma stays inside its part.
+        self.assertEqual(
+            PROCESSOR_GLOBALS["name_parts"]("O=Example\\, Inc.,C=US"),
+            frozenset({"O=Example\\, Inc.", "C=US"}),
+        )
 
     def test_unsigned_or_changed_answer_stops(self) -> None:
         token = (FIXTURES / "pallas-24C64.jwt").read_text(encoding="utf-8").strip()

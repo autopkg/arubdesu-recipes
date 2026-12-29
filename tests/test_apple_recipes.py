@@ -435,12 +435,23 @@ class AppleRecipeTests(RecipeTestCase):
                 self.assertEqual(run.steps, ["AppleIPSWProvider", "EndOfCheckPhase"])
                 # A full run downloads it.
                 cache_name = f"AppleIPSW.download-{model}"
-                run = run_recipe("AppleIPSW.download", self.base_env(cache_name), {"MODEL": model})
+                # n8felton's SHA1Checksum is not in this repo, so the run stops before it; the
+                # recipe passes it the feed's sha1.
+                run = run_recipe(
+                    "AppleIPSW.download",
+                    self.base_env(cache_name),
+                    {"MODEL": model},
+                    skip=("SHA1Checksum",),
+                )
                 self.assertEqual(Path(run.env["pathname"]).name, url.rsplit("/", 1)[1])
                 self.assertIn("url_downloader_summary_result", run.summaries)
                 self.assertEqual(
                     run.steps, ["AppleIPSWProvider", "EndOfCheckPhase", "URLDownloader"]
                 )
+                self.assertRegex(run.env["sha1"], "^[0-9a-f]{40}$")
+        checksum = recipe("AppleIPSW.download")["Process"][-1]
+        self.assertEqual(checksum["Processor"], "com.github.n8felton.shared/SHA1Checksum")
+        self.assertEqual(checksum["Arguments"]["sha1checksum"], "%sha1%")
 
     def test_simulator_runtime_recipes(self) -> None:
         add_route(self.fake, INDEX_URL, INDEX_PATH)
@@ -498,6 +509,13 @@ class AppleRecipeTests(RecipeTestCase):
         self.assertIn(r"grep -Eq '\(24C64\) - [0-9A-F-]+ \(Ready\)'", postinstall_text)
         if Path("/bin/zsh").exists():
             subprocess.run(["/bin/zsh", "-n", str(postinstall)], check=True)
+        # Each platform's package gets its own receipt, and an iOS image over 8 GiB needs the
+        # large payload format.
+        pkg_request = recipe("AppleSimulatorRuntime.pkg")["Process"][-1]["Arguments"]["pkg_request"]
+        self.assertEqual(pkg_request["id"], "%PKG_ID_PREFIX%.%PLATFORM%")
+        self.assertEqual(
+            pkg_request["pkgbuild_args"], ["--large-payload", "--min-os-version", "12.0"]
+        )
         # The munki recipe's pkginfo, from a run that skips the download, the build and the
         # import; %build% in its scripts is the runtime's.
         munki_skip = (
@@ -516,12 +534,20 @@ class AppleRecipeTests(RecipeTestCase):
             {key: pkginfo[key] for key in ("name", "display_name", "version", "update_for")},
             {
                 "name": "iOSSimulatorRuntime",
-                "display_name": "iOS Simulator Runtime",
-                "version": "27.3",
+                "display_name": "iOS 27.3 Simulator Runtime (24C64)",
+                # 24C64 is the index's second iOS 27.3 build, after beta 2.
+                "version": "27.3.0.2",
                 "update_for": ["Xcode"],
             },
         )
-        self.assertIn('grep -Fq \'"build" : "24C64"\' && exit 1', pkginfo["installcheck_script"])
+        self.assertIn(
+            r"grep -Eq '\(24C64\) - [0-9A-F-]+ \(Ready\)' && exit 1", pkginfo["installcheck_script"]
+        )
+        # Munki gates on the signed architectures, so no architecture text reaches the script.
+        self.assertEqual(pkginfo["supported_architectures"], ["arm64"])
+        # pkgbuild's large payload format needs macOS 12.
+        self.assertEqual(pkginfo["minimum_os_version"], "12.0")
+        self.assertNotIn("arm64", pkginfo["installcheck_script"])
         self.assertIn("simctl runtime delete 24C64\n", pkginfo["uninstall_script"])
         self.assertEqual(
             (pkginfo["uninstallable"], pkginfo["uninstall_method"]), (True, "uninstall_script")
@@ -536,7 +562,7 @@ class AppleRecipeTests(RecipeTestCase):
         ).env["pkginfo"]
         self.assertEqual(
             (pkginfo["name"], pkginfo["display_name"]),
-            ("tvOSSimulatorRuntime", "tvOS Simulator Runtime"),
+            ("tvOSSimulatorRuntime", "tvOS 27.3 Simulator Runtime (24K310)"),
         )
         self.assertIn("simctl runtime delete 24K310\n", pkginfo["uninstall_script"])
         # Strings still holding a %KEY% reference: none.

@@ -10,11 +10,11 @@
 	<dict>
 		<key>NAME</key>
 		<string>iOSSimulatorRuntime</string>
-		<key>PKG_ID</key>
-		<string>com.github.arubdesu.simulator-runtime.ios</string>
+		<key>PKG_ID_PREFIX</key>
+		<string>com.github.arubdesu.simulator-runtime</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.0.0</string>
+	<string>3.0.0</string>
 	<key>ParentRecipe</key>
 	<string>com.github.autopkg.arubdesu-recipes.applesimulatorruntime.download</string>
 	<key>Process</key>
@@ -125,11 +125,17 @@ echo "$(/bin/date -u -Iseconds) end"
 					<key>pkgname</key>
 					<string>%NAME%-%version%-%build%</string>
 					<key>id</key>
-					<string>%PKG_ID%</string>
+					<string>%PKG_ID_PREFIX%.%PLATFORM%</string>
 					<key>version</key>
-					<string>%version%</string>
+					<string>%package_version%</string>
 					<key>scripts</key>
 					<string>%RECIPE_CACHE_DIR%/scripts</string>
+					<key>pkgbuild_args</key>
+					<array>
+						<string>--large-payload</string>
+						<string>--min-os-version</string>
+						<string>12.0</string>
+					</array>
 					<key>chown</key>
 					<array>
 						<dict>

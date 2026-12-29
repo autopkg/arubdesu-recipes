@@ -41,6 +41,9 @@ CP = "/bin/cp"
 RECORD_NAME = "unpacked-from.json"
 # The image's place in the unpacked asset, beside Firmware/ and the cryptex's manifests.
 IMAGE_GLOB = "AssetData/Restore/*.dmg"
+# Where 18.x-era runtimes (tvOS 18.0 and 18.4 measured) put an unsigned image that holds the
+# signed one, which this processor does not handle.
+NESTED_IMAGE_GLOB = "AssetData/*.dmg"
 
 
 class AppleSimulatorRuntimeUnpacker(Processor):
@@ -106,6 +109,8 @@ class AppleSimulatorRuntimeUnpacker(Processor):
             record = json.loads(record_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             record = {}
+        if not isinstance(record, dict):
+            record = {}
         image_path = destination / str(record.get("image", "")) if record.get("image") else None
         unpack_changed = not (
             isinstance(record, dict)
@@ -132,10 +137,25 @@ class AppleSimulatorRuntimeUnpacker(Processor):
                     f"aea decrypt could not decrypt {archive_path}",
                 )
                 self.unpack(decrypted_path, destination)
+            except ProcessorError:
+                # A partial unpack is not kept in the cache; the archive stays for a retry.
+                shutil.rmtree(destination / "unpacked", ignore_errors=True)
+                shutil.rmtree(destination / "empty", ignore_errors=True)
+                raise
             finally:
                 decrypted_path.unlink(missing_ok=True)
             # Sorted, so a second image would be reported the same way each run.
             images = sorted((destination / "unpacked").glob(IMAGE_GLOB))
+            nested = sorted((destination / "unpacked").glob(NESTED_IMAGE_GLOB))
+            if len(images) != 1:
+                # Unusable, so it is not kept in the cache; the archive stays for a retry.
+                shutil.rmtree(destination / "unpacked", ignore_errors=True)
+            if not images and nested:
+                raise ProcessorError(
+                    f"{archive_path} holds {nested[0].name}, an unsigned image with the runtime "
+                    "image inside, as 18.x-era runtimes do; only the layout measured for 27.x "
+                    f"runtimes, {IMAGE_GLOB}, is supported."
+                )
             if len(images) != 1:
                 found = ", ".join(image.name for image in images) or "none"
                 raise ProcessorError(
@@ -143,14 +163,29 @@ class AppleSimulatorRuntimeUnpacker(Processor):
                 )
             image_path = images[0]
             record = {"identity": identity, "image": str(image_path.relative_to(destination))}
-            record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            try:
+                record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            except OSError as record_error:
+                # As when the volume fills: neither the unpack nor half a record is kept.
+                record_path.unlink(missing_ok=True)
+                shutil.rmtree(destination / "unpacked", ignore_errors=True)
+                raise ProcessorError(f"Cannot write {record_path}: {record_error}") from (
+                    record_error
+                )
         else:
             self.output(f"Reusing the image unpacked from this {archive_path.name}", 2)
         assert image_path is not None
-        self.run_tool(
-            [CODESIGN, "--verify", f"-R={requirement}", str(image_path)],
-            f"{image_path.name} does not satisfy the requirement '{requirement}'",
-        )
+        try:
+            self.run_tool(
+                [CODESIGN, "--verify", f"-R={requirement}", str(image_path)],
+                f"{image_path.name} does not satisfy the requirement '{requirement}'",
+            )
+        except ProcessorError:
+            # The next run unpacks the archive again rather than reusing this image, which is
+            # deleted now so a stopped schedule does not keep gigabytes of it.
+            record_path.unlink(missing_ok=True)
+            shutil.rmtree(destination / "unpacked", ignore_errors=True)
+            raise
         copy_path = str(self.env.get("image_copy_path") or "")
         if copy_path:
             Path(copy_path).parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +193,14 @@ class AppleSimulatorRuntimeUnpacker(Processor):
             # cp -c clones; on a volume without clones it fails and a plain copy is made.
             clone = subprocess.run([CP, "-c", str(image_path), copy_path], capture_output=True)
             if clone.returncode != 0:
-                shutil.copyfile(image_path, copy_path)
+                try:
+                    shutil.copyfile(image_path, copy_path)
+                except OSError as copy_error:
+                    # A partial copy, as when the volume fills, is not left in the package root.
+                    Path(copy_path).unlink(missing_ok=True)
+                    raise ProcessorError(
+                        f"Cannot copy {image_path.name} to {copy_path}: {copy_error}"
+                    ) from copy_error
             self.output(f"Put the image at {copy_path}", 2)
         self.env["runtime_image_path"] = str(image_path)
         self.env["runtime_image_name"] = image_path.name

@@ -153,6 +153,12 @@ class IPSWProviderTests(unittest.TestCase):
                 "18.0",
                 "22A3354",
             ),
+            # A dot in the prefix, as in Apple's iTunes feed.
+            OLDER_URL.replace("UniversalMac_26.6.2_25G83", "iPhone_4.7_15.8.8_19H422"): (
+                "iPhone_4.7_15.8.8_19H422_Restore.ipsw",
+                "15.8.8",
+                "19H422",
+            ),
         }
         for ipsw_url, expected in cases.items():
             with self.subTest(ipsw_url=ipsw_url):

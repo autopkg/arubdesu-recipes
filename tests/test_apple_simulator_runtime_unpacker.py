@@ -138,6 +138,33 @@ class UnpackerTests(unittest.TestCase):
         Path(self.run_unpacker()["runtime_image_path"]).unlink()
         self.assertTrue(self.run_unpacker()["unpack_changed"])
         self.assertEqual(len(self.runs("aea")), 3)
+        # A record that is JSON but not an object, such as null, is ignored.
+        image_path = Path(self.run_unpacker()["runtime_image_path"])
+        record_path = image_path.parents[3] / "unpacked-from.json"
+        record_path.write_text("null", encoding="utf-8")
+        self.assertTrue(self.run_unpacker()["unpack_changed"])
+
+    def test_reused_image_that_fails_its_check_is_unpacked_again(self) -> None:
+        image_path = Path(self.run_unpacker()["runtime_image_path"])
+        image_path.write_text("ad hoc image", encoding="utf-8")
+        with self.assertRaisesRegex(ProcessorError, "does not satisfy the requirement"):
+            self.run_unpacker()
+        # The record is gone, so the next run unpacks the unchanged archive again.
+        self.assertFalse((image_path.parents[3] / "unpacked-from.json").exists())
+        self.assertFalse(image_path.exists())
+        self.assertTrue(self.run_unpacker()["unpack_changed"])
+        self.assertEqual(len(self.runs("aea")), 2)
+
+    def test_record_write_failure_keeps_nothing_unpacked(self) -> None:
+        # The record is the only JSON the unpacker writes; this fails that write.
+        full_volume = mock.Mock(
+            loads=json.loads, dumps=mock.Mock(side_effect=OSError(28, "No space left on device"))
+        )
+        with mock.patch.dict(PROCESSOR.main.__globals__, {"json": full_volume}):
+            with self.assertRaisesRegex(ProcessorError, "Cannot write .*No space left"):
+                self.run_unpacker()
+        self.assertEqual(list((self.cache_path / "unpacked").iterdir()), [])
+        self.assertTrue(self.archive_path.exists())
 
     def test_plain_archive_falls_back_to_extract(self) -> None:
         self.archive_path = self.write_archive("PLAIN", {IMAGE: "signed image"})
@@ -156,6 +183,20 @@ class UnpackerTests(unittest.TestCase):
                     self.run_unpacker(image_copy_path=str(copy_path))
                 self.assertEqual(copy_path.read_text(encoding="utf-8"), "signed image")
         self.assertEqual(len(self.runs("cp")), 4)
+        # A plain copy that fails partway leaves no partial image behind.
+        copy_path = self.temp_path / "pkgroot-full" / "image.dmg"
+
+        def fill_volume(source: Any, destination: Any) -> None:
+            Path(destination).write_text("part", encoding="utf-8")
+            raise OSError(28, "No space left on device")
+
+        with (
+            mock.patch.dict(os.environ, {"CLONE_FAILS": "1"}),
+            mock.patch("shutil.copyfile", side_effect=fill_volume),
+        ):
+            with self.assertRaisesRegex(ProcessorError, "Cannot copy .*No space left"):
+                self.run_unpacker(image_copy_path=str(copy_path))
+        self.assertFalse(copy_path.exists())
 
     def test_stops_with_processor_error(self) -> None:
         cases = {
@@ -164,6 +205,11 @@ class UnpackerTests(unittest.TestCase):
                 {IMAGE: "signed image"},
             ),
             "should hold one AssetData/Restore/\\*.dmg, but has none": ({}, {"Firmware/a": "x"}),
+            # tvOS 18.0 and 18.4's layout.
+            "holds 090-42934-286.dmg, an unsigned image .* as 18.x-era runtimes do": (
+                {},
+                {"AssetData/090-42934-286.dmg": "unsigned outer image"},
+            ),
             "but has 141-1.dmg, 141-2.dmg": (
                 {},
                 {"AssetData/Restore/141-1.dmg": "signed", "AssetData/Restore/141-2.dmg": "signed"},
@@ -179,6 +225,7 @@ class UnpackerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ProcessorError, message):
                     self.run_unpacker(**inputs)
                 self.assertFalse((self.cache_path / "unpacked" / "decrypted.aa").exists())
+                self.assertFalse((self.cache_path / "unpacked" / "unpacked" / "AssetData").exists())
         with self.assertRaisesRegex(ProcessorError, "Cannot read .*missing.aar"):
             self.run_unpacker(archive_path=str(self.temp_path / "missing.aar"))
         # aa failing both ways stops the run.
@@ -188,6 +235,7 @@ class UnpackerTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ProcessorError, "aa could not unpack .*invalid stream"):
             self.run_unpacker()
+        self.assertEqual(sorted(path.name for path in (self.cache_path / "unpacked").iterdir()), [])
 
 
 if __name__ == "__main__":

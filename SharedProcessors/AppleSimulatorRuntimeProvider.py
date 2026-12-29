@@ -19,14 +19,16 @@
 
 import base64
 import binascii
+import fcntl
 import json
 import plistlib
 import re
 import subprocess
 import tempfile
 import textwrap
+import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, FrozenSet, List, Optional, Set
 from xml.parsers.expat import ExpatError
 
 # pyright: reportMissingImports=false
@@ -49,6 +51,13 @@ PALLAS_URL = "https://gdmf.apple.com/v2/assets"
 # 63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79.
 APPLE_ROOT_CA_G3 = Path(__file__).with_name("AppleRootCA-G3.pem")
 OPENSSL = "/usr/bin/openssl"
+# Pallas's signing certificate and its issuer, in RFC 2253 form. Apple Root CA - G3 also issues
+# certificates to third parties, such as Apple Worldwide Developer Relations G6's Swift package
+# signing ones, so a chain to it alone proves too little.
+PALLAS_SIGNER = "CN=Pallas ECDH SIGN PROD,O=Apple Inc.,C=US"
+PALLAS_ISSUER = (
+    "CN=Apple System Integration CA 4,OU=Apple Certification Authority,O=Apple Inc.,C=US"
+)
 # A problem openssl verify reports, such as "error 20 at 1 depth lookup:...".
 VERIFY_ERROR = re.compile(r"^error \d+ at \d+ depth", re.MULTILINE)
 # Seconds since the epoch at which certificates are checked; None means now. Tests set it.
@@ -65,6 +74,14 @@ PLATFORMS = {
 # The index names prerelease runtimes "iOS 27.3 beta 2 Simulator Runtime" and
 # "iOS 27.2 Release Candidate Simulator Runtime".
 PRERELEASE_NAME = re.compile(r"\b(beta|release candidate)\b", re.IGNORECASE)
+# A runtime's version and build as Apple writes them, such as 27.3 and 24C64 or 24B91016s. On
+# 2026-12-29 every version in the index had two or three parts (437 and 14).
+VERSION_FORMAT = re.compile(r"\d+(?:\.\d+){1,2}")
+BUILD_FORMAT = re.compile(r"\d+[A-Z]\d+[a-z]?")
+# The architectures Munki's supported_architectures takes.
+HOST_ARCHITECTURES = {"arm64", "x86_64"}
+# In the recipe cache: the number package_version gave each build, by platform and version.
+NUMBERS_NAME = "package-versions.json"
 # autopkg's %VAR% substitution hands a recipe's <true/> over as "True" and <false/> as "".
 TRUE_STRINGS = ("true", "yes", "1", "on")
 
@@ -108,6 +125,13 @@ class AppleSimulatorRuntimeProvider(URLGetter):
             "default": INDEX_URL,
             "description": "URL of Xcode's simulator runtime index.",
         },
+        "RECIPE_CACHE_DIR": {
+            "required": False,
+            "description": (
+                f"Where {NUMBERS_NAME} keeps the number package_version gave each build. AutoPkg "
+                "sets it; without it, numbers come from the index alone."
+            ),
+        },
     }
     output_variables = {
         "url": {"description": "The runtime's encrypted Apple Archive (.aar)."},
@@ -115,11 +139,31 @@ class AppleSimulatorRuntimeProvider(URLGetter):
         "version": {"description": "The runtime's version, such as 27.3."},
         "build": {"description": "The runtime's build, such as 24C64."},
         "runtime_name": {"description": "The index's name, such as iOS 27.3 Simulator Runtime."},
+        "package_version": {
+            "description": (
+                "A version for packages and Munki that tells builds of one version apart: the "
+                "version padded to three parts, then which of the index's builds of that version "
+                "this is, counting each build once from 1 in the order the provider chooses by: "
+                "prereleases by last place in the index, then releases by SDK count and last "
+                "place, so its choice is the highest. "
+                "iOS 27.2's "
+                "eight builds are 27.2.0.1 to 27.2.0.8; its releases 24B8117 and 24B91016s are "
+                "27.2.0.7 and 27.2.0.8."
+            )
+        },
         "sha256": {"description": "SHA-256 of the archive, in hex."},
         "sha1": {"description": "SHA-1 of the archive, in hex."},
         "download_size": {"description": "Size of the archive in bytes."},
         "archive_decryption_key": {"description": "The archive's key, base64, for aea decrypt."},
-        "architectures": {"description": "Comma-separated host architectures, such as arm64."},
+        "architectures": {
+            "description": "Comma-separated host architectures from Pallas, such as arm64."
+        },
+        "additional_pkginfo": {
+            "description": (
+                "supported_architectures from Pallas, for MunkiPkginfoMerger; empty when Pallas "
+                "gives none, as for 18.x runtimes."
+            )
+        },
     }
 
     def main(self) -> None:
@@ -144,9 +188,14 @@ class AppleSimulatorRuntimeProvider(URLGetter):
             )
             if prerelease and not include_betas:
                 continue
+            # A three-part version matches either spelling, such as 27.3.0 matching 27.3.
             if version_prefix and not (
                 runtime_version == version_prefix
                 or runtime_version.startswith(f"{version_prefix}.")
+                or (
+                    version_prefix.count(".") == 2
+                    and three_parts(runtime_version) == version_prefix
+                )
             ):
                 continue
             candidates.append(runtime)
@@ -160,40 +209,149 @@ class AppleSimulatorRuntimeProvider(URLGetter):
         for mapping in index.get("sdkToSimulatorMappings", []):
             simulator_build = mapping.get("simulatorBuildUpdate", "")
             sdk_counts[simulator_build] = sdk_counts.get(simulator_build, 0) + 1
-        # Highest version, then the build more SDK builds map to, then the later index entry.
-        ranked = sorted(
-            enumerate(candidates),
-            key=lambda pair: (
-                APLooseVersion(pair[1]["simulatorVersion"]["version"]),
-                sdk_counts.get(pair[1]["simulatorVersion"]["buildUpdate"], 0),
-                pair[0],
+        # The highest version, in three parts, so 27.3 and 27.3.0 are one version.
+        three_part_version = three_parts(
+            max(
+                (runtime["simulatorVersion"]["version"] for runtime in candidates),
+                key=APLooseVersion,
+            )
+        )
+        # Every build of that version, also prereleases include_betas leaves out, so its number
+        # never changes with include_betas: its last place in the index, and whether any of its
+        # entries is a release.
+        last_place: Dict[str, int] = {}
+        release_builds: Set[str] = set()
+        for place, runtime in enumerate(index.get("downloadables", [])):
+            simulator_version = runtime.get("simulatorVersion", {})
+            listed_build = simulator_version.get("buildUpdate")
+            if (
+                runtime.get("platform") != index_platform
+                or runtime.get("downloadMethod") != "mobileAsset"
+                or three_parts(str(simulator_version.get("version"))) != three_part_version
+                or not listed_build
+            ):
+                continue
+            last_place[listed_build] = place
+            if not PRERELEASE_NAME.search(runtime.get("name", "")) and (
+                listed_build not in seed_builds
+            ):
+                release_builds.add(listed_build)
+        # One order for choosing and for package_version, oldest first: prereleases by their last
+        # place in the index (the index can list an RC after its release, as iOS 26.2 lists 23C52
+        # after 23C54, and a build twice), then releases by how many SDK builds map to them, then
+        # their last place. The chosen build is the last that include_betas allows.
+        ordered_builds = sorted(
+            last_place,
+            key=lambda listed_build: (
+                listed_build in release_builds,
+                sdk_counts.get(listed_build, 0) if listed_build in release_builds else 0,
+                last_place[listed_build],
             ),
         )
-        winner = ranked[-1][1]
-        build = winner["simulatorVersion"]["buildUpdate"]
+        allowed_builds = {
+            runtime["simulatorVersion"]["buildUpdate"]
+            for runtime in candidates
+            if three_parts(runtime["simulatorVersion"]["version"]) == three_part_version
+        }
+        build = [listed_build for listed_build in ordered_builds if listed_build in allowed_builds][
+            -1
+        ]
+        # Its last entry, and for a release its last release entry if one is a candidate, for the
+        # name Munki shows.
+        build_entries = [
+            runtime for runtime in candidates if runtime["simulatorVersion"]["buildUpdate"] == build
+        ]
+        release_entries = [
+            runtime
+            for runtime in build_entries
+            if not PRERELEASE_NAME.search(runtime.get("name", ""))
+        ]
+        winner = (
+            release_entries if build in release_builds and release_entries else build_entries
+        )[-1]
         runtime_version = winner["simulatorVersion"]["version"]
+        sequence = ordered_builds.index(build) + 1
+        # Both go into file names and the package's root scripts, so anything else stops the run.
+        if not VERSION_FORMAT.fullmatch(runtime_version) or not BUILD_FORMAT.fullmatch(build):
+            raise ProcessorError(
+                f"Xcode's index gives an unexpected version {runtime_version!r} or build {build!r}"
+            )
         asset = self.pallas_asset(asset_type, build)
+        # The index is not signed and Pallas's answer is, so a version they differ on stops the run.
+        # Every asset Pallas listed on 2026-12-29, iOS 18.0 to 27.x, had SimulatorVersion.
+        signed_version = asset.get("SimulatorVersion")
+        # Compared in three parts, as the index's spellings are, so 27.3 equals 27.3.0.
+        if not isinstance(signed_version, str) or three_parts(signed_version) != three_parts(
+            runtime_version
+        ):
+            raise ProcessorError(
+                f"Xcode's index gives version {runtime_version} for {build}, but Pallas's signed "
+                f"answer gives {signed_version}"
+            )
         try:
-            sha256 = base64.b64decode(asset["_Measurement-SHA256"]).hex()
-            sha1 = base64.b64decode(asset["_Measurement"]).hex()
-        except (KeyError, binascii.Error) as measurement_error:
+            sha256_bytes = base64.b64decode(asset["_Measurement-SHA256"], validate=True)
+            sha1_bytes = base64.b64decode(asset["_Measurement"], validate=True)
+        except (KeyError, TypeError, binascii.Error) as measurement_error:
             raise ProcessorError(
                 f"Pallas gave no usable checksum for {build}: {measurement_error}"
             ) from measurement_error
-        url = asset["__BaseURL"] + asset["__RelativePath"]
+        # An empty digest would make SHA256Checksum compute a hash and compare it with nothing.
+        if len(sha256_bytes) != 32 or len(sha1_bytes) != 20:
+            raise ProcessorError(
+                f"Pallas gave a {len(sha256_bytes)}-byte SHA-256 and a {len(sha1_bytes)}-byte "
+                f"SHA-1 for {build}, not 32 and 20"
+            )
+        sha256 = sha256_bytes.hex()
+        sha1 = sha1_bytes.hex()
+        base_url, relative_path = asset["__BaseURL"], asset["__RelativePath"]
+        if not isinstance(base_url, str) or not isinstance(relative_path, str):
+            raise ProcessorError(f"Pallas gives no URL as text for {build}")
+        url = base_url + relative_path
+        try:
+            url_host = urllib.parse.urlsplit(url).hostname
+        except ValueError:
+            url_host = None
+        if not url_host or not url.startswith("https://"):
+            raise ProcessorError(f"Pallas gives {url!r} for {build}, not an https URL")
+        download_size = asset.get("_DownloadSize", 0)
+        # bool is an int to Python, and a size is a whole number of bytes.
+        if (
+            not isinstance(download_size, int)
+            or isinstance(download_size, bool)
+            or (download_size < 0)
+        ):
+            raise ProcessorError(f"Pallas gives no usable size for {build}: {download_size!r}")
+        # Only from the signed asset, as Munki gates the install on it. Pallas gives none for
+        # 18.x runtimes, nor does the index, so those get no supported_architectures.
+        architectures = asset.get("Architectures", [])
+        if not isinstance(architectures, list) or not all(
+            isinstance(architecture, str) and architecture in HOST_ARCHITECTURES
+            for architecture in architectures
+        ):
+            raise ProcessorError(
+                f"Pallas gives architectures {architectures!r} for {build}, not a list of "
+                f"{' and '.join(sorted(HOST_ARCHITECTURES))}"
+            )
+        cache_dir = str(self.env.get("RECIPE_CACHE_DIR") or "")
+        if cache_dir:
+            sequence = self.kept_number(
+                Path(cache_dir) / NUMBERS_NAME, f"{platform} {three_part_version}", build, sequence
+            )
         self.env.update(
             {
                 "url": url,
+                "package_version": f"{three_part_version}.{sequence}",
                 "filename": f"{platform}_{runtime_version}_{build}.aar",
                 "version": runtime_version,
                 "build": build,
                 "runtime_name": winner.get("name", ""),
                 "sha256": sha256,
                 "sha1": sha1,
-                "download_size": int(asset.get("_DownloadSize", 0)),
+                "download_size": download_size,
                 "archive_decryption_key": asset.get("ArchiveDecryptionKey", ""),
-                "architectures": ",".join(
-                    asset.get("Architectures") or winner.get("architectures") or []
+                "architectures": ",".join(architectures),
+                "additional_pkginfo": (
+                    {"supported_architectures": architectures} if architectures else {}
                 ),
             }
         )
@@ -237,12 +395,17 @@ class AppleSimulatorRuntimeProvider(URLGetter):
             raise ProcessorError(f"Cannot read Pallas's answer for {build}: {token_error}") from (
                 token_error
             )
+        if not isinstance(header, dict) or not isinstance(payload, dict):
+            raise ProcessorError(f"Cannot read Pallas's answer for {build}: not JSON objects")
         self.check_signature(header, f"{header_segment}.{payload_segment}", signature, build)
         # The assets Pallas returned for this exact build.
+        listed = payload.get("Assets")
         assets = [
             entry
-            for entry in payload.get("Assets", [])
-            if isinstance(entry, dict) and entry.get("Build") == build
+            for entry in (listed if isinstance(listed, list) else [])
+            if isinstance(entry, dict)
+            and entry.get("Build") == build
+            and entry.get("AssetType") == asset_type
         ]
         if not assets:
             raise ProcessorError(f"Pallas lists no {asset_type} asset for build {build}.")
@@ -257,7 +420,8 @@ class AppleSimulatorRuntimeProvider(URLGetter):
         self, header: Dict[str, Any], signed_text: str, signature: bytes, build: str
     ) -> None:
         """Stops the run unless the token is ES256-signed by the first certificate in its x5c
-        chain, and that chain leads to APPLE_ROOT_CA_G3 alone, through /usr/bin/openssl."""
+        chain, that chain leads to APPLE_ROOT_CA_G3 alone, and that certificate is PALLAS_SIGNER
+        issued by PALLAS_ISSUER, through /usr/bin/openssl."""
         chain = header.get("x5c")
         if header.get("alg") != "ES256" or not isinstance(chain, list) or not chain:
             raise ProcessorError(f"Pallas's answer for {build} is not ES256 with an x5c chain")
@@ -299,6 +463,18 @@ class AppleSimulatorRuntimeProvider(URLGetter):
                     f"Pallas's certificate for {build} does not chain to Apple Root CA - G3: "
                     f"{verify_output}"
                 )
+            names_cmd = [OPENSSL, "x509", "-noout", "-subject", "-issuer", "-nameopt", "RFC2253"]
+            names_cmd.extend(["-in", str(work_path / "leaf.pem")])
+            names = subprocess.run(names_cmd, capture_output=True, text=True, check=True).stdout
+            leaf_names = certificate_names(names)
+            if (leaf_names.get("subject"), leaf_names.get("issuer")) != (
+                name_parts(PALLAS_SIGNER),
+                name_parts(PALLAS_ISSUER),
+            ):
+                raise ProcessorError(
+                    f"Pallas's answer for {build} is signed by {names.strip()!r}, not by Apple's "
+                    "Pallas certificate"
+                )
             key_cmd = [OPENSSL, "x509", "-noout", "-pubkey", "-in", str(work_path / "leaf.pem")]
             public_key = subprocess.run(key_cmd, capture_output=True, text=True, check=True).stdout
             (work_path / "key.pem").write_text(public_key)
@@ -311,6 +487,87 @@ class AppleSimulatorRuntimeProvider(URLGetter):
             if signature_check.returncode != 0:
                 raise ProcessorError(f"Pallas's signature for {build} does not verify")
         self.output(f"Pallas's answer for {build} is signed by Apple", verbose_level=2)
+
+    def kept_number(self, numbers_path: Path, version_key: str, build: str, sequence: int) -> int:
+        """The number build keeps across runs, so a change to the index (an SDK mapping that makes
+        another release win, a build removed) never gives a different build a number Munki
+        already has. A build seen for the first time, or a winner that is no longer the highest
+        numbered, gets one higher than any so far, and never less than sequence."""
+        # Locked from the read to the rename, so two runs at once, such as a scheduled run and a
+        # --check, never give two builds one number or drop each other's.
+        try:
+            lock_file = open(numbers_path.with_name(f"{NUMBERS_NAME}.lock"), "a", encoding="utf-8")
+        except OSError as lock_error:
+            raise ProcessorError(f"Cannot lock {numbers_path}: {lock_error}") from lock_error
+        with lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+            try:
+                numbers = (
+                    json.loads(numbers_path.read_text(encoding="utf-8"))
+                    if numbers_path.exists()
+                    else {}
+                )
+            except (OSError, ValueError) as numbers_error:
+                raise ProcessorError(
+                    f"Cannot read {numbers_path}: {numbers_error}"
+                ) from numbers_error
+            given = numbers.setdefault(version_key, {}) if isinstance(numbers, dict) else None
+            # bool is an int to Python; numbers start at 1.
+            if not isinstance(given, dict) or not all(
+                isinstance(number, int) and not isinstance(number, bool) and number > 0
+                for number in given.values()
+            ):
+                raise ProcessorError(
+                    f"{numbers_path} is not a map of platform and version to build numbers"
+                )
+            highest = max(given.values(), default=0)
+            number = given.get(build)
+            if number is None or number < highest:
+                number = max(sequence, highest + 1)
+                given[build] = number
+                # Written whole to a file of its own and then renamed, so a stopped run never
+                # leaves half a file.
+                partial_path: Optional[Path] = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        "w",
+                        dir=numbers_path.parent,
+                        prefix=f"{NUMBERS_NAME}.",
+                        delete=False,
+                        encoding="utf-8",
+                    ) as partial_file:
+                        partial_path = Path(partial_file.name)
+                        partial_file.write(json.dumps(numbers, indent=2) + "\n")
+                    partial_path.replace(numbers_path)
+                except OSError as write_error:
+                    if partial_path is not None:
+                        partial_path.unlink(missing_ok=True)
+                    raise ProcessorError(
+                        f"Cannot write {numbers_path}: {write_error}"
+                    ) from write_error
+        return number
+
+
+def certificate_names(openssl_output: str) -> Dict[str, FrozenSet[str]]:
+    """subject and issuer from openssl x509 -subject -issuer -nameopt RFC2253, each as the set
+    of its parts. LibreSSL prints "subject= C=US,O=Apple Inc.,CN=...", OpenSSL
+    "subject=CN=...,O=Apple Inc.,C=US", so the order of the parts is not compared."""
+    names: Dict[str, FrozenSet[str]] = {}
+    for line in openssl_output.splitlines():
+        label, _, name = line.partition("=")
+        names[label.strip()] = name_parts(name)
+    return names
+
+
+def name_parts(name: str) -> FrozenSet[str]:
+    """The parts of an RFC 2253 name, split at commas that are not escaped."""
+    return frozenset(part.strip() for part in re.split(r"(?<!\\),", name.strip()) if part)
+
+
+def three_parts(version: str) -> str:
+    """version padded to three parts, such as 27.3.0; VERSION_FORMAT allows no more."""
+    version_parts = version.split(".")
+    return ".".join(version_parts + ["0"] * (3 - len(version_parts)))
 
 
 def base64url_bytes(segment: str) -> bytes:

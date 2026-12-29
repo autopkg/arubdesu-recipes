@@ -51,9 +51,10 @@ MAC_MODEL_PREFIXES = ("Mac", "iMac", "VirtualMac")
 # An IPSW the feeds no longer list is taken only from Apple's CDN, named as Apple names them:
 # UniversalMac_26.6.2_25G83_Restore.ipsw or iPad_Pro_Spring_2021_27.3.1_24C101_Restore.ipsw.
 IPSW_HOST = "updates.cdn-apple.com"
-# Lazy prefix, then version and build, such as 26.6.2 and 25G83 or the beta build 25A5279m.
+# Lazy prefix, which can hold dots (iPhone_4.7_15.8.8_19H422_Restore.ipsw), then version and
+# build, such as 26.6.2 and 25G83 or the beta build 25A5279m.
 IPSW_NAME = re.compile(
-    r"^[\w,]+?_(?P<version>\d+(?:\.\d+)+)_(?P<build>\d+[A-Z]\d+[a-z]?)_Restore\.ipsw$"
+    r"^[\w,.]+?_(?P<version>\d+(?:\.\d+)+)_(?P<build>\d+[A-Z]\d+[a-z]?)_Restore\.ipsw$"
 )
 
 
