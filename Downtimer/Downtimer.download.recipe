@@ -64,7 +64,7 @@
 				<key>url</key>
 				<string>https://api.github.com/repos/%GITHUB_REPO%/releases/tags/v%version%-%build%</string>
 				<key>re_pattern</key>
-				<string>"name":\s*"%NAME%-%version%-%build%\.dmg".*?"digest":\s*"sha256:(?P&lt;github_sha256&gt;[0-9a-f]{64})"</string>
+				<string>"name":\s*"Downtimer-%version%-%build%\.dmg"(?:(?!"browser_download_url").)*?"digest":\s*"sha256:(?P&lt;github_sha256&gt;[0-9a-f]{64})"</string>
 				<key>re_flags</key>
 				<array>
 					<string>DOTALL</string>
