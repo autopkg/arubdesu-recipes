@@ -54,25 +54,47 @@ else
     trap 'rm -rf "${LOG_DIR}"' EXIT
     TEST_JOBS="${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
     "${VENV_PYTHON}" -c '
-import unittest
+import contextlib, sys, unittest
 def walk(suite):
     for test in suite:
         yield from walk(test) if isinstance(test, unittest.TestSuite) else [test]
+# Imports print to stdout during discovery (AutoPkg 3.0.0 warns there where pyobjc is missing,
+# as on Linux), so only the class names go to stdout.
+with contextlib.redirect_stdout(sys.stderr):
+    suite = unittest.defaultTestLoader.discover("tests", top_level_dir=".")
+# A module that fails to import would otherwise run as a class named after the module, whose log
+# shows an AttributeError rather than the import error.
+if unittest.defaultTestLoader.errors:
+    sys.exit("\n".join(unittest.defaultTestLoader.errors))
 # Every test class, by dotted name, found the way unittest discover finds tests.
-classes = {test.id().rsplit(".", 1)[0] for test in walk(unittest.defaultTestLoader.discover("tests", top_level_dir="."))}
+classes = {test.id().rsplit(".", 1)[0] for test in walk(suite)}
 print("\n".join(sorted(classes)))' >"${LOG_DIR}/classes" || exit 4
     export VENV_PYTHON LOG_DIR
+    # xargs exits nonzero, and may stop starting classes, when a worker is killed or cannot start,
+    # which leaves no "failed" line; the "Ran" check below then names every class that did not run.
+    XARGS_STATUS=0
     xargs -P "${TEST_JOBS}" -n 1 sh -c '"${VENV_PYTHON}" -m coverage run -m unittest "$1" \
-        >"${LOG_DIR}/$1.log" 2>&1 || echo "$1" >>"${LOG_DIR}/failed"' sh <"${LOG_DIR}/classes"
+        >"${LOG_DIR}/$1.log" 2>&1 || echo "$1" >>"${LOG_DIR}/failed"' sh <"${LOG_DIR}/classes" \
+        || XARGS_STATUS=$?
+    # A class whose log has no "Ran" line never finished, whatever its exit status.
+    while read -r test_class; do
+        grep -q '^Ran ' "${LOG_DIR}/${test_class}.log" 2>/dev/null \
+            || echo "${test_class}" >>"${LOG_DIR}/failed"
+    done <"${LOG_DIR}/classes"
     awk '/^Ran /{tests += $2} /expected failures=/{match($0, /expected failures=[0-9]+/);
         expected += substr($0, RSTART + 18, RLENGTH - 18)}
         END {printf "Ran %d tests, %d expected failures\n", tests, expected}' "${LOG_DIR}"/*.log
     echo "$(wc -l <"${LOG_DIR}/classes" | tr -d ' ') test classes, ${TEST_JOBS} at a time"
     if [ -s "${LOG_DIR}/failed" ]; then
-        while read -r failed_class; do
+        # A class can be listed twice: by its worker and by the "Ran" check.
+        sort -u "${LOG_DIR}/failed" | while read -r failed_class; do
             echo "FAILED: ${failed_class}"
-            cat "${LOG_DIR}/${failed_class}.log"
-        done <"${LOG_DIR}/failed"
+            cat "${LOG_DIR}/${failed_class}.log" 2>/dev/null || echo "(never started)"
+        done
+        exit 4
+    fi
+    if [ "${XARGS_STATUS}" -ne 0 ]; then
+        echo "xargs exited ${XARGS_STATUS}, though every test class finished" >&2
         exit 4
     fi
 fi
