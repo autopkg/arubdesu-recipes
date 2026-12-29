@@ -89,7 +89,7 @@ def start_fake_curl(test_case: unittest.TestCase) -> FakeCurl:
     fake.log_path.touch()
     # A shell shim, because CURL_PATH cannot carry arguments and the program has to run under this
     # interpreter rather than whatever python3 is first in PATH.
-    shim = f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_CURL_PROGRAM}" "$@"\n'
+    shim = f'#!/bin/sh\nexec "{sys.executable}" -I -S "{FAKE_CURL_PROGRAM}" "$@"\n'
     Path(fake.curl_path).write_text(shim, encoding="utf-8")
     os.chmod(fake.curl_path, stat.S_IRWXU)
     environ_patch = mock.patch.dict(

@@ -43,8 +43,39 @@ cd "${REPO_ROOT}" || exit 1
 export PYTHONPATH="${AUTOPKGLIB_DIR}"
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) start: Python ${VENV_VERSION}, autopkglib in ${AUTOPKGLIB_DIR}"
 rm -f .coverage .coverage.*
-"${VENV_PYTHON}" -m coverage run -m unittest discover \
-    --start-directory tests --top-level-directory . "$@" || exit 4
+if [ "$#" -gt 0 ]; then
+    "${VENV_PYTHON}" -m coverage run -m unittest discover \
+        --start-directory tests --top-level-directory . "$@" || exit 4
+else
+    # With no arguments, each test class runs in its own process, TEST_JOBS at a time, each
+    # writing its own coverage file (.coveragerc sets parallel). A class's output is printed only
+    # when it fails.
+    LOG_DIR="$(mktemp -d)"
+    trap 'rm -rf "${LOG_DIR}"' EXIT
+    TEST_JOBS="${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+    "${VENV_PYTHON}" -c '
+import unittest
+def walk(suite):
+    for test in suite:
+        yield from walk(test) if isinstance(test, unittest.TestSuite) else [test]
+# Every test class, by dotted name, found the way unittest discover finds tests.
+classes = {test.id().rsplit(".", 1)[0] for test in walk(unittest.defaultTestLoader.discover("tests", top_level_dir="."))}
+print("\n".join(sorted(classes)))' >"${LOG_DIR}/classes" || exit 4
+    export VENV_PYTHON LOG_DIR
+    xargs -P "${TEST_JOBS}" -n 1 sh -c '"${VENV_PYTHON}" -m coverage run -m unittest "$1" \
+        >"${LOG_DIR}/$1.log" 2>&1 || echo "$1" >>"${LOG_DIR}/failed"' sh <"${LOG_DIR}/classes"
+    awk '/^Ran /{tests += $2} /expected failures=/{match($0, /expected failures=[0-9]+/);
+        expected += substr($0, RSTART + 18, RLENGTH - 18)}
+        END {printf "Ran %d tests, %d expected failures\n", tests, expected}' "${LOG_DIR}"/*.log
+    echo "$(wc -l <"${LOG_DIR}/classes" | tr -d ' ') test classes, ${TEST_JOBS} at a time"
+    if [ -s "${LOG_DIR}/failed" ]; then
+        while read -r failed_class; do
+            echo "FAILED: ${failed_class}"
+            cat "${LOG_DIR}/${failed_class}.log"
+        done <"${LOG_DIR}/failed"
+        exit 4
+    fi
+fi
 "${VENV_PYTHON}" -m coverage combine --quiet
 "${VENV_PYTHON}" -m coverage report
 COVERAGE_STATUS=$?

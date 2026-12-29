@@ -312,6 +312,13 @@ class SimulatorRuntimeProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ProcessorError, "does not chain to Apple Root CA - G3"):
             self.run_default()
 
+    def test_der_integer(self) -> None:
+        # Tested directly, since a signature's random integers set the top bit only some runs.
+        der_integer = PROCESSOR_GLOBALS["der_integer"]
+        self.assertEqual(der_integer(b"\0\0\x7f"), b"\x02\x01\x7f")
+        self.assertEqual(der_integer(b"\0\x80"), b"\x02\x02\0\x80")
+        self.assertEqual(der_integer(b"\0\0"), b"\x02\x01\0")
+
 
 if __name__ == "__main__":
     unittest.main()
