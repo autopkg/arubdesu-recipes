@@ -13,7 +13,7 @@
         <key>NAME</key>
         <string>MarsEdit</string>
         <key>SPARKLE_FEED_URL</key>
-        <string>https://red-sweater.com/marsedit/appcast3.php</string>
+        <string>https://redsweater.com/marsedit/appcast5.php</string>
 	</dict>
     <key>Process</key>
     <array>
@@ -60,7 +60,7 @@
 				<key>input_path</key>
 				<string>%RECIPE_CACHE_DIR%/%NAME%/MarsEdit.app</string>
 				<key>requirement</key>
-				<string>(anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */ or anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "493CVA9A35") and (identifier "com.red-sweater.marsedit.macappstore" or identifier "com.red-sweater.marsedit")</string>
+				<string>(anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */ or anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "493CVA9A35") and identifier "com.red-sweater.marsedit5"</string>
 			</dict>
 		</dict>
     </array>
