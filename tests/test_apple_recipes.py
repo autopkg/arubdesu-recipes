@@ -6,6 +6,7 @@ served catalog lists. MunkiImporter, Installer and signature checks of real Appl
 not run; the pkginfo they would get is checked instead."""
 
 import copy
+import functools
 import gzip
 import os
 import plistlib
@@ -17,6 +18,7 @@ import unittest
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional
+from unittest import mock
 
 # pyright: reportMissingImports=false
 from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
@@ -41,6 +43,15 @@ from tests.test_apple_ipsw_provider import (
     ITUNES_PATH,
     ITUNES_URL,
 )
+from tests.test_apple_simulator_runtime_provider import (
+    FIXTURE_TIME,
+    INDEX_PATH,
+    INDEX_URL,
+    PALLAS_URL,
+    pallas_assets,
+)
+from tests.test_apple_simulator_runtime_provider import FIXTURES as RUNTIME_FIXTURES
+from tests.test_apple_simulator_runtime_unpacker import archive_text, install_stand_ins
 from tests.test_apple_software_update_catalog_provider import (
     CATALOG,
     CATALOG_LAST_MODIFIED,
@@ -54,6 +65,8 @@ from tests.test_apple_software_update_product_downloader import toc_digest, xar_
 
 RECIPES_DIR = REPO_ROOT / "Apple"
 SHARED_PREFIX = "com.github.arubdesu.shared/"
+# Shared processors from other recipe repos, which a run of these tests cannot load.
+EXTERNAL_PREFIXES = ("com.github.n8felton.shared/",)
 SUMMARY_KEY = "apple_software_update_catalog_provider_summary_result"
 ON_MACOS = sys.platform == "darwin"
 NEEDS_MACOS = "pkgbuild, productbuild and pkgutil exist only on macOS"
@@ -95,6 +108,8 @@ def recipe_chain(name: str) -> List[Dict[str, Any]]:
     return chain
 
 
+# Cached, so a test can patch a shared processor's module globals for the steps that use it.
+@functools.cache
 def processor_class(processor_name: str) -> Any:
     if processor_name.startswith(SHARED_PREFIX):
         stem = processor_name.removeprefix(SHARED_PREFIX)
@@ -208,6 +223,8 @@ class AppleRecipeTests(RecipeTestCase):
                 if "ParentRecipe" in recipe_plist:
                     self.assertIn(recipe_plist["ParentRecipe"], by_identifier)
                 for step in recipe_plist["Process"]:
+                    if step["Processor"].startswith(EXTERNAL_PREFIXES):
+                        continue
                     self.assertTrue(processor_class(step["Processor"]))
 
     def test_report_new_selection_in_every_catalog_download_recipe(self) -> None:
@@ -425,6 +442,107 @@ class AppleRecipeTests(RecipeTestCase):
                     run.steps, ["AppleIPSWProvider", "EndOfCheckPhase", "URLDownloader"]
                 )
 
+    def test_simulator_runtime_recipes(self) -> None:
+        add_route(self.fake, INDEX_URL, INDEX_PATH)
+        add_route(self.fake, PALLAS_URL, RUNTIME_FIXTURES / "pallas-24C64.jwt")
+        provider = processor_class(f"{SHARED_PREFIX}AppleSimulatorRuntimeProvider")
+        time_patch = mock.patch.dict(provider.main.__globals__, {"VERIFY_AT": FIXTURE_TIME})
+        time_patch.start()
+        self.addCleanup(time_patch.stop)
+        asset = pallas_assets("24C64")
+        unpacker = processor_class(f"{SHARED_PREFIX}AppleSimulatorRuntimeUnpacker")
+        logs = install_stand_ins(
+            self, unpacker, self.temp_path / "tools", asset["ArchiveDecryptionKey"]
+        )
+        archive_url = asset["__BaseURL"] + asset["__RelativePath"]
+        image = "AssetData/Restore/141-0.dmg"
+        add_route(self.fake, archive_url, archive_text("ASSET", {image: "signed"}).encode())
+        # A check finds the runtime and stops before downloading it.
+        run = self.check("AppleSimulatorRuntime.download")
+        self.assertEqual((run.env["url"], run.env["build"]), (archive_url, "24C64"))
+        self.assertNotIn(archive_url, requested_urls(self.fake))
+        self.assertEqual(run.steps, ["AppleSimulatorRuntimeProvider", "EndOfCheckPhase"])
+        # The pkg recipe downloads, unpacks and clones the image into its package root. The
+        # Pallas fixture's SHA-256 is the real archive's, so the n8felton checksum step, which
+        # these tests cannot load anyway, is not run.
+        skip = (*NOT_RUN, "SHA256Checksum", "PkgCreator")
+        base_env = self.base_env("AppleSimulatorRuntime.pkg")
+        run = run_recipe("AppleSimulatorRuntime.pkg", base_env, skip=skip)
+        self.assertEqual(
+            run.steps,
+            [
+                "AppleSimulatorRuntimeProvider",
+                "EndOfCheckPhase",
+                "URLDownloader",
+                "AppleSimulatorRuntimeUnpacker",
+                "PkgRootCreator",
+                "FileCreator",
+                "PkgRootCreator",
+                "AppleSimulatorRuntimeUnpacker",
+            ],
+        )
+        pkgroot = Path(run.env["pkgroot"])
+        staged = pkgroot / "private/tmp/SimulatorRuntimes/iOS_27.3_24C64.dmg"
+        self.assertEqual(staged.read_text(encoding="utf-8"), "signed")
+        # /private/tmp keeps macOS's own mode, sticky and world-writable, in the payload.
+        self.assertEqual((pkgroot / "private/tmp").stat().st_mode & 0o7777, 0o1777)
+        self.assertEqual(len(Path(logs["aea"]).read_text().splitlines()), 1)
+        # The postinstall is written into the cache, executable, and parses as zsh.
+        postinstall = Path(base_env["RECIPE_CACHE_DIR"]) / "scripts" / "postinstall"
+        self.assertEqual(postinstall.stat().st_mode & 0o777, 0o755)
+        postinstall_text = postinstall.read_text(encoding="utf-8")
+        self.assertNotIn("%", postinstall_text)
+        self.assertIn(
+            'IMAGE="$3/private/tmp/SimulatorRuntimes/iOS_27.3_24C64.dmg"', postinstall_text
+        )
+        self.assertIn(r"grep -Eq '\(24C64\) - [0-9A-F-]+ \(Ready\)'", postinstall_text)
+        if Path("/bin/zsh").exists():
+            subprocess.run(["/bin/zsh", "-n", str(postinstall)], check=True)
+        # The munki recipe's pkginfo, from a run that skips the download, the build and the
+        # import; %build% in its scripts is the runtime's.
+        munki_skip = (
+            *skip,
+            "URLDownloader",
+            "AppleSimulatorRuntimeUnpacker",
+            "PkgRootCreator",
+            "FileCreator",
+        )
+        base_env = self.base_env("AppleSimulatorRuntime.munki")
+        add_route(self.fake, PALLAS_URL, RUNTIME_FIXTURES / "pallas-24C64.jwt")
+        pkginfo = run_recipe("AppleSimulatorRuntime.munki", base_env, skip=munki_skip).env[
+            "pkginfo"
+        ]
+        self.assertEqual(
+            {key: pkginfo[key] for key in ("name", "display_name", "version", "update_for")},
+            {
+                "name": "iOSSimulatorRuntime",
+                "display_name": "iOS Simulator Runtime",
+                "version": "27.3",
+                "update_for": ["Xcode"],
+            },
+        )
+        self.assertIn('grep -Fq \'"build" : "24C64"\' && exit 1', pkginfo["installcheck_script"])
+        self.assertIn("simctl runtime delete 24C64\n", pkginfo["uninstall_script"])
+        self.assertEqual(
+            (pkginfo["uninstallable"], pkginfo["uninstall_method"]), (True, "uninstall_script")
+        )
+        # A platform override names the item and the display name.
+        add_route(self.fake, PALLAS_URL, RUNTIME_FIXTURES / "pallas-24K310.jwt")
+        pkginfo = run_recipe(
+            "AppleSimulatorRuntime.munki",
+            base_env,
+            {"NAME": "tvOSSimulatorRuntime", "PLATFORM": "tvOS"},
+            skip=munki_skip,
+        ).env["pkginfo"]
+        self.assertEqual(
+            (pkginfo["name"], pkginfo["display_name"]),
+            ("tvOSSimulatorRuntime", "tvOS Simulator Runtime"),
+        )
+        self.assertIn("simctl runtime delete 24K310\n", pkginfo["uninstall_script"])
+        # Strings still holding a %KEY% reference: none.
+        strings = [value for value in pkginfo.values() if isinstance(value, str)]
+        self.assertEqual([text for text in strings if VARIABLE.search(text)], [])
+
     @staticmethod
     def ipsw_urls() -> List[str]:
         """Every FirmwareURL in the iTunes fixture."""
@@ -591,7 +709,9 @@ class MunkiPkginfoTests(unittest.TestCase):
     def test_no_value_is_left_as_a_literal_variable(self) -> None:
         for path in sorted(RECIPES_DIR.glob("*.munki.recipe")):
             # AppleGit's chain unpacks the real tools package, and its pkginfo is all Input.
-            if path.stem == "AppleGit.munki":
+            # AppleSimulatorRuntime.munki reads other feeds; test_simulator_runtime_recipes
+            # checks its pkginfo.
+            if path.stem in ("AppleGit.munki", "AppleSimulatorRuntime.munki"):
                 continue
             with self.subTest(recipe=path.stem):
                 pkginfo = self.pkginfo(path.stem)

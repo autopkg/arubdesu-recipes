@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Builds a package that puts the checked simulator runtime image in /private/tmp/SimulatorRuntimes, and whose postinstall adds it to Xcode's runtime storage with xcrun simctl runtime add --move, or deletes it when that fails. The Mac needs Xcode, selected with xcode-select; the postinstall runs Xcode's first-launch setup when it is still needed.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.applesimulatorruntime.pkg</string>
+	<key>Input</key>
+	<dict>
+		<key>NAME</key>
+		<string>iOSSimulatorRuntime</string>
+		<key>PKG_ID</key>
+		<string>com.github.arubdesu.simulator-runtime.ios</string>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>ParentRecipe</key>
+	<string>com.github.autopkg.arubdesu-recipes.applesimulatorruntime.download</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>PkgRootCreator</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>Makes an empty scripts folder in the cache for the postinstall. The postinstall is written there from this recipe, rather than read from a folder beside it, because autopkgserver runs pkgbuild as root, which cannot read a recipe checked out in a privacy-protected folder such as ~/Documents, and an override's folder has no scripts. Written by FileCreator, it also names this build's image. The next PkgRootCreator sets pkgroot to the real package root.</string>
+				<key>pkgroot</key>
+				<string>%RECIPE_CACHE_DIR%/scripts</string>
+				<key>pkgdirs</key>
+				<dict/>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>FileCreator</string>
+			<key>Arguments</key>
+			<dict>
+				<key>file_path</key>
+				<string>%RECIPE_CACHE_DIR%/scripts/postinstall</string>
+				<key>file_mode</key>
+				<string>0755</string>
+				<key>file_content</key>
+				<string>#!/bin/zsh
+# Adds this package's simulator runtime image to Xcode's runtime storage with simctl, which
+# deletes the staged image once it is added. Every failure deletes it too, so a failed install
+# leaves nothing behind and installing the package again retries. When this build is already
+# Ready, it deletes the image and exits 0, since simctl would add it as an unusable duplicate.
+# Exits 1 when no Xcode is selected, 2 when Xcode's first-launch setup fails, 3 when simctl
+# cannot add the image.
+
+IMAGE="$3/private/tmp/SimulatorRuntimes/%PLATFORM%_%version%_%build%.dmg"
+
+fail() {
+    echo "$2"
+    /bin/rm -f "${IMAGE}"
+    /bin/rmdir "${IMAGE:h}" 2&gt;/dev/null
+    exit "$1"
+}
+
+echo "$(/bin/date -u -Iseconds) start: ${IMAGE}"
+/usr/bin/xcrun --find simctl &gt;/dev/null 2&gt;&amp;1 \
+    || fail 1 "No Xcode is selected (xcode-select -p: $(/usr/bin/xcode-select -p 2&gt;&amp;1))."
+if ! /usr/bin/xcrun xcodebuild -checkFirstLaunchStatus &gt;/dev/null 2&gt;&amp;1; then
+    echo "Running Xcode's first-launch setup"
+    /usr/bin/xcrun xcodebuild -runFirstLaunch || fail 2 "Xcode's first-launch setup failed."
+fi
+if /usr/bin/xcrun simctl runtime list 2&gt;/dev/null | /usr/bin/grep -Eq '\(%build%\) - [0-9A-F-]+ \(Ready\)'; then
+    echo "%PLATFORM% %version% (%build%) is already Ready; deleting the staged image"
+    /bin/rm -f "${IMAGE}"
+    /bin/rmdir "${IMAGE:h}" 2&gt;/dev/null
+    exit 0
+fi
+/usr/bin/xcrun simctl runtime add --move "${IMAGE}" || fail 3 "simctl could not add ${IMAGE}."
+/bin/rmdir "${IMAGE:h}" 2&gt;/dev/null
+echo "$(/bin/date -u -Iseconds) end"
+</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>PkgRootCreator</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pkgroot</key>
+				<string>%RECIPE_CACHE_DIR%/pkgroot</string>
+				<key>pkgdirs</key>
+				<dict>
+					<key>private</key>
+					<string>0755</string>
+					<key>private/tmp</key>
+					<string>1777</string>
+					<key>private/tmp/SimulatorRuntimes</key>
+					<string>0755</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSimulatorRuntimeUnpacker</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>The download recipe already unpacked and checked the image; this run reuses it, checks its signature again, and clones it into the package root.</string>
+				<key>archive_path</key>
+				<string>%pathname%</string>
+				<key>archive_decryption_key</key>
+				<string>%archive_decryption_key%</string>
+				<key>image_copy_path</key>
+				<string>%pkgroot%/private/tmp/SimulatorRuntimes/%PLATFORM%_%version%_%build%.dmg</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>PkgCreator</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_request</key>
+				<dict>
+					<key>pkgroot</key>
+					<string>%pkgroot%</string>
+					<key>pkgdir</key>
+					<string>%RECIPE_CACHE_DIR%</string>
+					<key>pkgname</key>
+					<string>%NAME%-%version%-%build%</string>
+					<key>id</key>
+					<string>%PKG_ID%</string>
+					<key>version</key>
+					<string>%version%</string>
+					<key>scripts</key>
+					<string>%RECIPE_CACHE_DIR%/scripts</string>
+					<key>chown</key>
+					<array>
+						<dict>
+							<key>path</key>
+							<string>private</string>
+							<key>user</key>
+							<string>root</string>
+							<key>group</key>
+							<string>wheel</string>
+						</dict>
+					</array>
+				</dict>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

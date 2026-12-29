@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Finds the newest simulator runtime for PLATFORM (iOS, tvOS, watchOS or visionOS), optionally limited to VERSION, in Xcode's runtime index, and gets its download URL, checksums and key from Apple's asset service, whose answer is checked against Apple Root CA - G3. autopkg run --check stops there and downloads nothing. A full run downloads the encrypted archive (4-9 GB), checks its SHA-256 with n8felton's SHA256Checksum, decrypts and unpacks it, and checks the runtime disk image inside against Apple's code signature. Needs the n8felton-recipes repo.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.applesimulatorruntime.download</string>
+	<key>Input</key>
+	<dict>
+		<key>NAME</key>
+		<string>iOSSimulatorRuntime</string>
+		<key>PLATFORM</key>
+		<string>iOS</string>
+		<key>VERSION</key>
+		<string></string>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSimulatorRuntimeProvider</string>
+			<key>Arguments</key>
+			<dict>
+				<key>platform</key>
+				<string>%PLATFORM%</string>
+				<key>version</key>
+				<string>%VERSION%</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>URLDownloader</string>
+			<key>Arguments</key>
+			<dict>
+				<key>url</key>
+				<string>%url%</string>
+				<key>filename</key>
+				<string>%filename%</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.n8felton.shared/SHA256Checksum</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pathname</key>
+				<string>%pathname%</string>
+				<key>sha256checksum</key>
+				<string>%sha256%</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/AppleSimulatorRuntimeUnpacker</string>
+			<key>Arguments</key>
+			<dict>
+				<key>archive_path</key>
+				<string>%pathname%</string>
+				<key>archive_decryption_key</key>
+				<string>%archive_decryption_key%</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -6,6 +6,7 @@ These recipes find packages in Apple's public software update catalog: the macOS
 | --- | --- | --- |
 | `MacOSInstallAssistant.download` | `com.github.autopkg.arubdesu-recipes.macosinstallassistant.download` | downloads the highest-versioned macOS installer package and verifies its signature |
 | `AppleIPSW.download` | `com.github.autopkg.arubdesu-recipes.appleipsw.download` | downloads the IPSW Apple currently signs for `MODEL`, or the newest macOS IPSW when `MODEL` is empty |
+| `AppleSimulatorRuntime.download`, `.pkg`, `.munki` | `com.github.autopkg.arubdesu-recipes.applesimulatorruntime.download`, `.applesimulatorruntime.pkg`, `.munki.applesimulatorruntime` | downloads, checks and unpacks the newest simulator runtime for `PLATFORM`; packages it with a postinstall that adds it to Xcode; imports that into Munki as an `update_for` Xcode |
 | `MacOSInstallAssistant.munki` | `com.github.autopkg.arubdesu-recipes.munki.macosinstallassistant` | imports it into Munki |
 | `MacOSInstallAssistant.install` | `com.github.autopkg.arubdesu-recipes.install.macosinstallassistant` | installs it on the build Mac |
 | `AppleCLTools.download` | `com.github.autopkg.arubdesu-recipes.applecltools.download` | downloads every component package of the highest-versioned Command Line Tools product, and its .dist |
@@ -220,7 +221,7 @@ Tested on macOS Sequoia 15.6.1 through Munki 7.4.2: Pro Video Formats 3.2 instal
 
 ## Simulator runtimes and IPSWs
 
-These come from other Apple feeds rather than the software update catalog. IPSWs have a download recipe. Simulator runtimes have a provider so far; their download, pkg and munki recipes come next.
+These come from other Apple feeds rather than the software update catalog. IPSWs have a download recipe. Simulator runtimes have download, pkg and munki recipes, one override per platform.
 
 ### `AppleSimulatorRuntimeProvider`
 
@@ -236,6 +237,70 @@ Finds the newest simulator runtime for one platform, `platform` `iOS` (the defau
 8. Take the asset whose `Build` is the chosen build. It gives `url` (`__BaseURL` plus `__RelativePath`, an encrypted Apple Archive `.aar` on `updates.cdn-apple.com`), `sha256` and `sha1` (Pallas's base64 `_Measurement-SHA256` and `_Measurement`, as hex), `download_size`, `architectures` and `archive_decryption_key`, which `aea decrypt` takes. `filename` is `<platform>_<version>_<build>.aar`, such as `iOS_27.3_24C64.aar`.
 
 On 2026-12-23 the newest runtimes were iOS 27.3 (24C64, 9.0 GB), tvOS 27.3 (24K310), watchOS 27.3 (24S308, 3.96 GB) and visionOS 27.3 (24N310).
+
+### `AppleSimulatorRuntimeUnpacker`
+
+Turns the encrypted archive `AppleSimulatorRuntimeProvider` found into the runtime disk image that `xcrun simctl runtime add` and `xcodebuild -importPlatform` take, and checks the image's code signature. It runs macOS's own `/usr/bin/aea`, `/usr/bin/aa` and `/usr/bin/codesign`. Control flow:
+
+1. Read `unpacked-from.json` in `destination_path` (default `unpacked` in the recipe's cache). When it names this archive with the same size, modification time and inode, and the image it names exists, skip to step 6.
+2. Otherwise empty `destination_path` and decrypt the archive with `aea decrypt -key-value base64:<archive_decryption_key>` to `decrypted.aa` there.
+3. Unpack it with `aa patch -i decrypted.aa -src <empty folder> -dst unpacked`, the way MobileAsset unpacks an asset. Pallas's archives are asset archives, which `aa extract` reads as empty: on 2026-12-23 it wrote no files from watchOS 27.3's and still exited 0. Only when `aa patch` refuses the archive, as it does a plain Apple Archive, is `aa extract` used instead.
+4. Delete `decrypted.aa`, also when a step fails. The unpacked asset holds `AssetData/Restore/<part number>.dmg`, such as `141-82800-074.dmg`, beside `Firmware/` and the cryptex's manifests. Stop unless there is exactly one `.dmg`.
+5. Write `unpacked-from.json`.
+6. `codesign --verify -R=<requirement> <image>`, with `requirement` `anchor apple` by default. Runtime images are signed by macOS Software Signing, issued by Apple Code Signing Certification Authority, issued by Apple Root CA. This runs on every run, a reused image too.
+7. With `image_copy_path` set, put the image there too, replacing what is there: `cp -c`, an APFS clone that takes no space, or a plain copy where the volume cannot clone.
+8. Set `runtime_image_path`, `runtime_image_name`, and `unpack_changed`, true when this run unpacked.
+
+Disk use peaks at about three times the archive while `decrypted.aa` exists: iOS 27.3's archive is 9.0 GB. After that the archive and the unpacked asset stay in the cache, about twice the archive.
+
+### `AppleSimulatorRuntime.download`
+
+Set `PLATFORM` to `iOS` (the default), `tvOS`, `watchOS` or `visionOS`, and `NAME` to match, such as `watchOSSimulatorRuntime`, in one override per platform. `VERSION`, empty by default, limits it to one version, such as `27` or `27.2`. It needs [n8felton-recipes](https://github.com/autopkg/n8felton-recipes) for `SHA256Checksum`. Control flow:
+
+1. `AppleSimulatorRuntimeProvider`, as above.
+2. `EndOfCheckPhase`: `autopkg run --check` stops here and downloads nothing.
+3. `URLDownloader` downloads `url` to `filename`, such as `iOS_27.3_24C64.aar`, or makes a conditional request when it was downloaded before.
+4. `com.github.n8felton.shared/SHA256Checksum` checks the archive against Pallas's `sha256`. Pallas's answer is signed (provider step 7), so the checksum is Apple's.
+5. `AppleSimulatorRuntimeUnpacker` decrypts, unpacks and checks the image, as above.
+
+### `AppleSimulatorRuntime.pkg`
+
+Set `PKG_ID` too, such as `com.github.arubdesu.simulator-runtime.watchos`, so each platform's package has its own receipt. Control flow, after the download recipe's:
+
+1. `PkgRootCreator` makes an empty `scripts` folder in the recipe's cache, and `FileCreator` writes the postinstall below into it, mode 0755. The postinstall is part of the recipe rather than a file beside it: autopkgserver runs `pkgbuild` as root, and on 2026-12-28 a build that pointed `pkgbuild` at a scripts folder in a checkout under `~/Documents` failed with *Cannot write package … Operation not permitted*, while `pkgbuild` run as the user built the same 3.9 GB package, and so did autopkgserver once the postinstall came from the cache. An override's own folder has no scripts folder either.
+2. `PkgRootCreator` makes `pkgroot` with `/private/tmp/SimulatorRuntimes`. `/private` and `/private/tmp` are in the payload with macOS's own owner and modes, root:wheel 0755 and 1777, so installing cannot change them.
+3. `AppleSimulatorRuntimeUnpacker` again, which reuses the unpacked image, checks its signature again, and clones it into that folder as `<PLATFORM>_<version>_<build>.dmg`.
+4. `PkgCreator` builds `<NAME>-<version>-<build>.pkg`, version `version`, with that postinstall.
+
+The image is staged in `/private/tmp` because CoreSimulator manages its own storage: `simctl runtime add` stages, verifies and mounts an image and records it in `/Library/Developer/CoreSimulator/Images/images.plist`, so the payload cannot put the image there itself, and `simctl` needs a path to read it from. A payload's paths are fixed when it is built, so Installer's per-install folder, `$INSTALLER_TEMP`, is open only to scripts. macOS empties `/private/tmp` at startup.
+
+The postinstall needs Xcode on the Mac, selected with `xcode-select`. `FileCreator` writes this build's image path into it, `$3/private/tmp/SimulatorRuntimes/<PLATFORM>_<version>_<build>.dmg`. It:
+
+1. Stops with exit 1 when `xcrun --find simctl` finds no `simctl`, which is the case when only the Command Line Tools are selected.
+2. Runs `xcodebuild -runFirstLaunch` when `xcodebuild -checkFirstLaunchStatus` says Xcode's first-launch setup, which installs CoreSimulator, is still needed. Exit 2 when it fails.
+3. When `xcrun simctl runtime list` already shows this build as `(Ready)`, deletes the image and the empty `SimulatorRuntimes` folder and exits 0. Without this check, installing the package again fails: on 2026-12-29 `simctl` registered the second copy as *Unusable - Duplicate of <UUID>* (SimDiskImageErrorDomain code 5) and the postinstall exited 3. That entry and a second Inbox copy stayed until the next restart.
+4. Runs `xcrun simctl runtime add --move` on the image, which moves it to `/Library/Developer/CoreSimulator/Images/<UUID>.dmg` and records it there. Exit 3 when it fails.
+
+Measured on 2026-12-28 and 2026-12-29 in macOS 27.3.1 VMs with Xcode 27.3 and watchOS 27.3 (a 3.9 GB image):
+
+- The move took no extra space. But `simctl` refuses with *SimDiskImageError 14, "Cannot copy the image because the disk is almost full"* below a free-space threshold that is not measured: one install passed with about 6 GB free after staging, while three on another clone of the same 50 GB base failed with 7.3 to 10.4 GB free after staging (simdiskimaged logged `freespace: 10373627904` before refusing, 2.6 times the image). On a 100 GB base with 61 GB free, the install, first launch included, passed in 81 s.
+- Every `simctl runtime add`, including a failed one, also leaves a full-size copy in `/Library/Developer/CoreSimulator/Cryptex/Images/Inbox`. A restart alone does not remove it: CoreSimulator deletes it about a minute after the next `simctl` call starts its service. A failed install's staged image is deleted by the postinstall, but that copy stays until then.
+- Xcode's first-launch setup, when the postinstall ran it, took about 25 s and about 0.3 GB.
+
+Every exit after a failure deletes the image and the empty `SimulatorRuntimes` folder first, so a failed install leaves nothing behind. Installing the package again retries, and Munki retries by itself, since its installcheck still finds the runtime missing.
+
+| Exit | Postinstall condition |
+| --- | --- |
+| 1 | no Xcode selected: `xcrun` finds no `simctl` |
+| 2 | `xcodebuild -runFirstLaunch` failed |
+| 3 | `simctl runtime add` failed |
+
+### `AppleSimulatorRuntime.munki`
+
+Imports the package with `update_for` set to `XCODE_MUNKI_NAME` (default `Xcode`), so Munki installs the runtime on every Mac that gets that Xcode item. The pkginfo's `version`, `installcheck_script` and `uninstall_script` are set by `MunkiPkginfoMerger` at run time, since AutoPkg substitutes Input before `%build%` exists:
+
+- `installcheck_script` exits 0, which tells Munki to install, unless `xcrun simctl runtime list -j` lists a runtime with this build. A runtime Xcode downloaded itself counts too, so Munki does not install it again.
+- `uninstall_script` runs `xcrun simctl runtime delete <build>`; simctl accepts a build there.
 
 ### `AppleIPSWProvider`
 
@@ -301,6 +366,12 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | | no runtime from Pallas matches the platform, `version` and `include_betas` |
 | | Pallas's answer is not a readable token, is not ES256 with an `x5c` chain, its chain does not lead to Apple Root CA - G3 or has expired, or its signature does not verify |
 | | Pallas's answer lists no asset for the chosen build, or the asset has no URL or no usable SHA-256 and SHA-1 |
+| `SHA256Checksum` (runtime) | the archive's SHA-256 is not Pallas's |
+| `AppleSimulatorRuntimeUnpacker` | the archive cannot be read |
+| | `aea decrypt` fails, such as with a wrong key |
+| | `aa patch` and then `aa extract` both fail |
+| | the unpacked asset holds no `AssetData/Restore/*.dmg`, or more than one |
+| | the image does not satisfy `requirement` |
 | `AppleIPSWProvider` | `ipsw_url` is not `https`, not on `updates.cdn-apple.com`, or its file name has no version and build |
 | | the feed does not download or is not a plist dictionary |
 | | the feed lists no IPSW, or none for `model` |

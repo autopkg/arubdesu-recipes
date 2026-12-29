@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Imports the simulator runtime package into Munki as an update_for XCODE_MUNKI_NAME, so every Mac that gets Xcode from Munki gets the runtime too. An installcheck_script asks simctl whether the runtime's build is already there, which also counts a runtime Xcode itself downloaded, and the uninstall_script deletes it with simctl.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.munki.applesimulatorruntime</string>
+	<key>Input</key>
+	<dict>
+		<key>MUNKI_REPO_SUBDIR</key>
+		<string></string>
+		<key>NAME</key>
+		<string>iOSSimulatorRuntime</string>
+		<key>XCODE_MUNKI_NAME</key>
+		<string>Xcode</string>
+		<key>pkginfo</key>
+		<dict>
+			<key>catalogs</key>
+			<array>
+				<string>testing</string>
+			</array>
+			<key>category</key>
+			<string>Developer Tools</string>
+			<key>description</key>
+			<string>A simulator runtime for Xcode, which lets Xcode run apps in simulated devices without downloading the runtime itself.</string>
+			<key>developer</key>
+			<string>Apple Inc.</string>
+			<key>display_name</key>
+			<string>%PLATFORM% Simulator Runtime</string>
+			<key>name</key>
+			<string>%NAME%</string>
+			<key>unattended_install</key>
+			<true/>
+			<key>uninstallable</key>
+			<true/>
+			<key>uninstall_method</key>
+			<string>uninstall_script</string>
+			<key>update_for</key>
+			<array>
+				<string>%XCODE_MUNKI_NAME%</string>
+			</array>
+		</dict>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>ParentRecipe</key>
+	<string>com.github.autopkg.arubdesu-recipes.applesimulatorruntime.pkg</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>Set here, at run time, because AutoPkg substitutes Input before any processor runs, so %build% would stay literal there. installcheck_script exits 0, which tells Munki to install, when simctl lists no runtime with this build.</string>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>version</key>
+					<string>%version%</string>
+					<key>installcheck_script</key>
+					<string>#!/bin/zsh
+/usr/bin/xcrun simctl runtime list -j 2&gt;/dev/null | /usr/bin/grep -Fq '"build" : "%build%"' &amp;&amp; exit 1
+exit 0
+</string>
+					<key>uninstall_script</key>
+					<string>#!/bin/zsh
+/usr/bin/xcrun simctl runtime delete %build%
+</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiImporter</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_path</key>
+				<string>%pkg_path%</string>
+				<key>repo_subdirectory</key>
+				<string>%MUNKI_REPO_SUBDIR%</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>
