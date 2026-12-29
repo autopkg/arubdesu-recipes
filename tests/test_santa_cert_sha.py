@@ -4,10 +4,12 @@ fileinfo prints for a single --key: the bare value and a newline (SNTCommandFile
 branch)."""
 
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 # pyright: reportMissingImports=false
 from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
@@ -40,6 +42,10 @@ class SantaCertShaTests(unittest.TestCase):
         (self.app / "Contents" / "MacOS").mkdir(parents=True)
         self.santactl = write_stub_binary(self, "santactl", stdout=f"{LEAF_SHA}\n")
         redirect_hardcoded_binary(self, PROCESSOR_CLASS, SANTACTL, self.santactl)
+        # The stub stands in for santactl, so the macOS guard is passed on Linux too.
+        mac_patch = mock.patch.dict(PROCESSOR_CLASS.main.__globals__, {"is_mac": lambda: True})
+        mac_patch.start()
+        self.addCleanup(mac_patch.stop)
 
     def check(self, **inputs: Any) -> Dict[str, Any]:
         env = {"input_path": str(self.app), "expected_certsha": LEAF_SHA, **inputs}
@@ -125,6 +131,14 @@ class SantaCertShaTests(unittest.TestCase):
             self.check(input_path=f"{dmg_path}/Example.app")
         self.assertEqual(events, [("mount", dmg_path), ("unmount", dmg_path)])
 
+    def test_off_macos(self) -> None:
+        with mock.patch.dict(PROCESSOR_CLASS.main.__globals__, {"is_mac": lambda: False}):
+            with self.assertRaisesRegex(ProcessorError, "SantaCertSha needs macOS"):
+                self.check()
+            # Verification turned off still returns before the guard.
+            self.check(DISABLE_APP_SIGNATURE_VERIFICATION=True)
+        self.assertEqual(stub_invocations(self.santactl), [])
+
     def test_required_inputs(self) -> None:
         with self.assertRaisesRegex(ProcessorError, "SantaCertSha requires expected_certsha"):
             run_processor(PROCESSOR_CLASS, {"input_path": str(self.app)})
@@ -141,7 +155,9 @@ class SantaCertShaStandaloneTests(unittest.TestCase):
         arguments = [f"input_path={package}", f"expected_certsha={LEAF_SHA}"]
         unsupported = run_standalone(self, PROCESSOR_PATH, arguments)
         self.assertEqual(unsupported.returncode, 10)
-        self.assertIn(b"Unsupported path", unsupported.stderr)
+        # Off macOS the guard stops the run first, with the same exit code.
+        expected = b"Unsupported path" if sys.platform == "darwin" else b"SantaCertSha needs macOS"
+        self.assertIn(expected, unsupported.stderr)
         disabled = run_standalone(
             self, PROCESSOR_PATH, [*arguments, "DISABLE_APP_SIGNATURE_VERIFICATION=1"]
         )

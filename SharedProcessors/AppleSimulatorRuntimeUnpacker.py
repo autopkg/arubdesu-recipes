@@ -27,6 +27,7 @@ from typing import List
 from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
     Processor,
     ProcessorError,
+    is_mac,
 )
 
 __all__ = ["AppleSimulatorRuntimeUnpacker"]
@@ -85,6 +86,11 @@ class AppleSimulatorRuntimeUnpacker(Processor):
     }
 
     def main(self) -> None:
+        if not is_mac():
+            raise ProcessorError(
+                "AppleSimulatorRuntimeUnpacker needs macOS: it runs aea, aa and codesign, which "
+                "AutoPkg has no replacement for elsewhere."
+            )
         archive_path = Path(self.env["archive_path"])
         key = str(self.env["archive_decryption_key"])
         destination = Path(

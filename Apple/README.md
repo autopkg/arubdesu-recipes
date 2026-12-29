@@ -117,6 +117,8 @@ The product in the catalog is nine component packages for 27.0, and the .dist pu
 2. Each one's installer signature is checked by core `CodeSignatureVerifier`'s own package check against `Software Update`, `Apple Software Update Certification Authority`, `Apple Root CA`. Confirm that chain on the first real run, since these are the component packages from the catalog.
 3. `productbuild --distribution product.dist --package-path <product folder>` writes `AppleCLTools-<version>.pkg`. The result keeps Apple's architecture check, its macOS range and its choice; the product itself is unsigned. An existing package of the same name is kept.
 
+Off macOS, where AutoPkg's `is_mac()` is false, step 3 calls `autopkglib.applefmt.product.build_product_archive(product.dist, <each package the .dist names>, <temporary path>)` instead. That module comes with [autopkg/autopkg#1100](https://github.com/autopkg/autopkg/pull/1100), which adds Linux support and is not in AutoPkg 3.0.0, so it is imported only on this branch: on an AutoPkg without it, the step stops with *This AutoPkg has no autopkglib.applefmt.product*. Its `ProductError` and `XarError`, and an `OSError` while writing, also stop the run. On 2026-12-29 a product built this way, with the module loaded from the pull request's head `728155d` on macOS, held the same members as `productbuild`'s, its `Distribution` was the same XML after canonicalization (they differ only in quote style and indentation), and `pkgutil --check-signature` reported both unsigned. That test used payload-free components; no real Apple product was built this way. The component signature check in step 2 needs nothing extra: the pull request makes `CodeSignatureVerifier`'s package check work off macOS.
+
 A test with placeholder components carrying the 27.0 .dist's package names and identifiers built a product containing all nine, and `productbuild` reported "Supported OS versions: [Min: 26.6, Before: 28.0]". The `su` choice is visible only during an upgrade or while the install-on-demand flag file exists, but `installer -showChoicesXML` on the built product reported it hidden and still selected and enabled on this Mac, which has neither. So installing the product needs no flag file.
 
 `AppleCLTools.munki` runs `MunkiPkginfoMerger` with the provider's `additional_pkginfo`, a second `MunkiPkginfoMerger` with `version` set to `display_version` (`27.3`), then `MunkiImporter` on `%pkg_path%`. The description is in the `pkginfo` Input, so an override can change it; `version` and the .dist's `minimum_os_version`, `maximum_os_version` and `supported_architectures` are merged after the Input, so an override's `pkginfo` cannot change those. Items imported before this change carry the pkg-ref version (`27.3.0.0.1796019205`), which Munki sorts above the same release's short version, so such an item stays the newest until the next release is imported; nothing needs migrating. The pkginfo gets `minimum_os_version`, `maximum_os_version` and `supported_architectures` from the .dist, and receipts for all nine components, which are the receipts a Software Update install leaves. `AppleCLTools.install` runs `Installer` on `%pkg_path%`.
@@ -240,7 +242,7 @@ On 2026-12-23 the newest runtimes were iOS 27.3 (24C64, 9.0 GB), tvOS 27.3 (24K3
 
 ### `AppleSimulatorRuntimeUnpacker`
 
-Turns the encrypted archive `AppleSimulatorRuntimeProvider` found into the runtime disk image that `xcrun simctl runtime add` and `xcodebuild -importPlatform` take, and checks the image's code signature. It runs macOS's own `/usr/bin/aea`, `/usr/bin/aa` and `/usr/bin/codesign`. Control flow:
+Turns the encrypted archive `AppleSimulatorRuntimeProvider` found into the runtime disk image that `xcrun simctl runtime add` and `xcodebuild -importPlatform` take, and checks the image's code signature. It runs macOS's own `/usr/bin/aea`, `/usr/bin/aa` and `/usr/bin/codesign`, so it stops first off macOS: [autopkg/autopkg#1100](https://github.com/autopkg/autopkg/pull/1100)'s Linux support has no Apple Encrypted Archive or Apple Archive reader and does not check disk image signatures. Control flow:
 
 1. Read `unpacked-from.json` in `destination_path` (default `unpacked` in the recipe's cache). When it names this archive with the same size, modification time and inode, and the image it names exists, skip to step 6.
 2. Otherwise empty `destination_path` and decrypt the archive with `aea decrypt -key-value base64:<archive_decryption_key>` to `decrypted.aa` there.
@@ -360,6 +362,7 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | `Rsync` | rsync exits nonzero, for example because the payload layout changed |
 | `FileCreator` | a `/usr/local/bin` wrapper, the paths entry or the manpaths entry cannot be written |
 | `AppleSoftwareUpdateProductBuilder` | the .dist cannot be read or names a package that is missing, a component fails its signature check, or `productbuild` fails |
+| | off macOS: this AutoPkg has no `autopkglib.applefmt.product`, or `build_product_archive` fails |
 | `PkgCreator` | autopkgserver rejects the request |
 | `AppleSimulatorRuntimeProvider` | `platform` is not iOS, tvOS, watchOS or visionOS |
 | | the runtime index does not download, is not a plist, or has no `downloadables` list |
@@ -367,7 +370,8 @@ Every processor stops a run with `ProcessorError`; run standalone, `execute_shel
 | | Pallas's answer is not a readable token, is not ES256 with an `x5c` chain, its chain does not lead to Apple Root CA - G3 or has expired, or its signature does not verify |
 | | Pallas's answer lists no asset for the chosen build, or the asset has no URL or no usable SHA-256 and SHA-1 |
 | `SHA256Checksum` (runtime) | the archive's SHA-256 is not Pallas's |
-| `AppleSimulatorRuntimeUnpacker` | the archive cannot be read |
+| `AppleSimulatorRuntimeUnpacker` | not on macOS |
+| | the archive cannot be read |
 | | `aea decrypt` fails, such as with a wrong key |
 | | `aa patch` and then `aa extract` both fail |
 | | the unpacked asset holds no `AssetData/Restore/*.dmg`, or more than one |

@@ -1,14 +1,24 @@
 """AppleSoftwareUpdateProductBuilder with real pkgbuild and productbuild: component packages are
 built here, payload-free and unsigned, and the product is expanded afterwards to see what it
 holds. Elsewhere, as in CI on Linux, the components are placeholder files, and only the tests that
-stop before the signature check and productbuild run."""
+stop before the signature check and productbuild run.
 
+Off macOS the builder uses autopkglib.applefmt.product (autopkg/autopkg#1100), which AutoPkg 3.0.0
+lacks: tests stand in for it, and NotMacRealApplefmtTests runs the real one when AUTOPKGLIB_PR1100
+names the Code folder of an AutoPkg checkout that has it."""
+
+import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
+from unittest import mock
+
+import autopkglib  # ty: ignore[import-not-found]  # pylint: disable=import-error
 
 # pyright: reportMissingImports=false
 from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
@@ -18,6 +28,8 @@ from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=impo
 from tests.support import load_processor, run_processor
 
 BUILDER = load_processor("SharedProcessors/AppleSoftwareUpdateProductBuilder.py")
+BUILDER_GLOBALS = BUILDER.main.__globals__
+APPLEFMT_CODE = os.environ.get("AUTOPKGLIB_PR1100", "")
 ON_MACOS = sys.platform == "darwin"
 NEEDS_MACOS = "pkgbuild, productbuild and pkgutil exist only on macOS"
 COMPONENTS = ("Alpha.pkg", "Beta.pkg")
@@ -119,6 +131,123 @@ class ProductBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ProcessorError, "productbuild failed"):
             self.run_builder(DISABLE_CODE_SIGNATURE_VERIFICATION=True, pkgdir=str(missing_dir))
         self.assertFalse(missing_dir.exists())
+
+
+def stand_in_applefmt(calls: List[Any], error: Any = None) -> Dict[str, types.ModuleType]:
+    """sys.modules entries for an autopkglib.applefmt whose build_product_archive records its
+    arguments and writes the output, or raises error."""
+    product = types.ModuleType("autopkglib.applefmt.product")
+    xar = types.ModuleType("autopkglib.applefmt.xar")
+    # vars() rather than attribute assignment, which type checkers refuse on a ModuleType.
+    vars(product)["ProductError"] = type("ProductError", (Exception,), {})
+    vars(xar)["XarError"] = type("XarError", (Exception,), {})
+
+    def build_product_archive(dist_path: str, component_paths: List[str], output: str) -> None:
+        calls.append((dist_path, component_paths, output))
+        if error:
+            raise error(product, xar)
+        Path(output).write_bytes(b"product archive")
+
+    vars(product)["build_product_archive"] = build_product_archive
+    applefmt = types.ModuleType("autopkglib.applefmt")
+    vars(applefmt).update(product=product, xar=xar)
+    return {
+        "autopkglib.applefmt": applefmt,
+        "autopkglib.applefmt.product": product,
+        "autopkglib.applefmt.xar": xar,
+    }
+
+
+class NotMacTests(ProductBuilderTests):
+    """The Linux branch, with is_mac patched to False and placeholder components, since the
+    stand-in never reads them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        mac_patch = mock.patch.dict(BUILDER_GLOBALS, {"is_mac": lambda: False})
+        mac_patch.start()
+        self.addCleanup(mac_patch.stop)
+
+    # The inherited macOS-only tests do not apply here.
+    test_builds_product_holding_every_component = None  # type: ignore[assignment]
+    test_unsigned_component_fails_the_signature_check = None  # type: ignore[assignment]
+    test_productbuild_failure = None  # type: ignore[assignment]
+
+    def test_builds_with_applefmt(self) -> None:
+        calls: List[Any] = []
+        with mock.patch.dict(sys.modules, stand_in_applefmt(calls)):
+            env = self.run_builder(DISABLE_CODE_SIGNATURE_VERIFICATION=True)
+        pkg_path = self.temp_path / "Example-1.0.pkg"
+        self.assertEqual(env["pkg_path"], str(pkg_path))
+        self.assertEqual(pkg_path.read_bytes(), b"product archive")
+        components = [str(self.product_dir / name) for name in COMPONENTS]
+        self.assertEqual(calls, [(str(self.dist_path), components, f"{pkg_path}.building")])
+        self.assertFalse((self.temp_path / "Example-1.0.pkg.building").exists())
+
+    def test_build_errors_are_processor_errors(self) -> None:
+        errors = {
+            "ProductError": lambda product, xar: product.ProductError("no root"),
+            "XarError": lambda product, xar: xar.XarError("damaged"),
+            "OSError": lambda product, xar: OSError("disk full"),
+        }
+        for case, error in errors.items():
+            with self.subTest(case=case):
+                with mock.patch.dict(sys.modules, stand_in_applefmt([], error)):
+                    with self.assertRaisesRegex(ProcessorError, "Building the product failed"):
+                        self.run_builder(DISABLE_CODE_SIGNATURE_VERIFICATION=True)
+                self.assertFalse((self.temp_path / "Example-1.0.pkg").exists())
+
+    def test_autopkg_without_applefmt(self) -> None:
+        # None in sys.modules makes the import raise ImportError, as on AutoPkg 3.0.0.
+        with mock.patch.dict(sys.modules, {"autopkglib.applefmt": None}):
+            with self.assertRaisesRegex(ProcessorError, "no autopkglib.applefmt.product"):
+                self.run_builder(DISABLE_CODE_SIGNATURE_VERIFICATION=True)
+        self.assertFalse((self.temp_path / "Example-1.0.pkg").exists())
+
+
+@unittest.skipUnless(ON_MACOS and APPLEFMT_CODE, "needs macOS and AUTOPKGLIB_PR1100")
+class NotMacRealApplefmtTests(ProductBuilderTests):
+    """The Linux branch with the real autopkglib.applefmt from AUTOPKGLIB_PR1100, added to the
+    loaded autopkglib's package path, compared with productbuild's product."""
+
+    test_builds_product_holding_every_component = None  # type: ignore[assignment]
+    test_unsigned_component_fails_the_signature_check = None  # type: ignore[assignment]
+    test_productbuild_failure = None  # type: ignore[assignment]
+
+    def test_matches_productbuild(self) -> None:
+        mac_env = self.run_builder(DISABLE_CODE_SIGNATURE_VERIFICATION=True, pkgname="mac")
+        package_path = [*autopkglib.__path__, f"{APPLEFMT_CODE}/autopkglib"]
+        with (
+            mock.patch.object(autopkglib, "__path__", package_path),
+            mock.patch.dict(sys.modules),
+            mock.patch.dict(BUILDER_GLOBALS, {"is_mac": lambda: False}),
+        ):
+            linux_env = self.run_builder(DISABLE_CODE_SIGNATURE_VERIFICATION=True, pkgname="linux")
+        expanded = {}
+        for name, env in (("mac", mac_env), ("linux", linux_env)):
+            check = subprocess.run(
+                ["/usr/sbin/pkgutil", "--check-signature", env["pkg_path"]],
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            self.assertIn("no signature", check.stdout)
+            expanded[name] = self.temp_path / f"{name}-expanded"
+            subprocess.run(
+                ["/usr/sbin/pkgutil", "--expand", env["pkg_path"], str(expanded[name])], check=True
+            )
+        # Members of each expanded product, by relative path.
+        members = {
+            name: sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+            for name, root in expanded.items()
+        }
+        self.assertEqual(members["linux"], members["mac"])
+        # The same XML; productbuild and lxml differ only in quote style and indentation.
+        distributions = {
+            name: ElementTree.canonicalize(from_file=str(root / "Distribution"), strip_text=True)
+            for name, root in expanded.items()
+        }
+        self.assertEqual(distributions["linux"], distributions["mac"])
 
 
 if __name__ == "__main__":

@@ -56,7 +56,8 @@ def install_stand_ins(
     test_case: unittest.TestCase, processor_class: Any, tools_path: Path, key: str = KEY
 ) -> Dict[str, Path]:
     """Writes the stand-ins into tools_path, with key the one the stand-in aea accepts, points
-    processor_class's module at them until test_case ends, and returns each log path by name."""
+    processor_class's module at them until test_case ends, and returns each log path by name.
+    is_mac is patched to True, since the stand-ins replace the macOS tools the guard is for."""
     logs: Dict[str, Path] = {}
     tools = {}
     tools_path.mkdir(parents=True, exist_ok=True)
@@ -67,7 +68,9 @@ def install_stand_ins(
         tool_path.write_text("#!/bin/sh\n" + log_line + body.format(key=key), encoding="utf-8")
         tool_path.chmod(tool_path.stat().st_mode | stat.S_IXUSR)
         tools[name.upper()] = str(tool_path)
-    globals_patch = mock.patch.dict(processor_class.main.__globals__, tools)
+    globals_patch = mock.patch.dict(
+        processor_class.main.__globals__, {**tools, "is_mac": lambda: True}
+    )
     globals_patch.start()
     test_case.addCleanup(globals_patch.stop)
     return logs
@@ -188,6 +191,17 @@ class UnpackerTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ProcessorError, "aa could not unpack .*invalid stream"):
             self.run_unpacker()
+
+
+class NotMacTests(unittest.TestCase):
+    def test_off_macos_stops_before_any_tool(self) -> None:
+        with mock.patch.dict(PROCESSOR.main.__globals__, {"is_mac": lambda: False}):
+            with self.assertRaisesRegex(
+                ProcessorError, "needs macOS: it runs aea, aa and codesign"
+            ):
+                run_processor(
+                    PROCESSOR, {"archive_path": "/nonexistent.aar", "archive_decryption_key": KEY}
+                )
 
 
 if __name__ == "__main__":
