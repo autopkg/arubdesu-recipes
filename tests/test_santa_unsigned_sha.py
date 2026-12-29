@@ -3,7 +3,6 @@ replaced by temp directories so hdiutil never runs. Expected digests are precomp
 `shasum -a 256` rather than recomputed here."""
 
 import os
-import re
 import shutil
 import tempfile
 import unittest
@@ -27,10 +26,9 @@ INSIDE_TOOL = b"#!/bin/sh\necho inside\n"
 INSIDE_TOOL_SHA = "b50e6089b09a85b70cc2d9a69f4ab25439dfbda699b64cb41d593ac9bd4c4772"
 
 
-def sha_lines(script: str) -> List[str]:
-    """The digests the preinstall script adds rules for, in order."""
-    # The last word of each line that adds a rule by --sha256.
-    return [line.split()[-1] for line in script.splitlines() if " --sha256 " in line]
+def rule_shas(result: Dict[str, Any]) -> List[str]:
+    """The identifiers of the rules, in order."""
+    return [rule["identifier"] for rule in result["santa_rules"]]
 
 
 class SantaUnsignedShaTests(unittest.TestCase):
@@ -52,111 +50,98 @@ class SantaUnsignedShaTests(unittest.TestCase):
         os.chmod(target, mode)
         return target
 
-    def hash_paths(self, input_paths: List[str]) -> Dict[str, Any]:
+    def hash_paths(self, input_paths: Any) -> Dict[str, Any]:
         return run_processor(PROCESSOR_CLASS, {"input_paths": input_paths})
+
+    def mount_events(self) -> List[Any]:
+        return patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
 
     def test_local_binaries(self) -> None:
         result = self.hash_paths([str(self.tool_one), str(self.tool_two)])
-        script = result["preinstall_script"]
-        self.assertTrue(script.startswith("#!/bin/bash\n"))
-        self.assertTrue(script.endswith("\nexit 0"))
-        hashed = sha_lines(script)
-        self.assertEqual(hashed, [TOOL_ONE_SHA, TOOL_TWO_SHA])
-        rule_line = rf"^/usr/local/bin/santactl rule --\w+ --sha256 {TOOL_ONE_SHA}$"
-        rule_pattern = re.compile(rule_line, re.M)
-        self.assertRegex(script, rule_pattern)
+        self.assertEqual(
+            result["santa_rules"],
+            [
+                {"identifier": TOOL_ONE_SHA, "policy": "ALLOWLIST", "rule_type": "BINARY"},
+                {"identifier": TOOL_TWO_SHA, "policy": "ALLOWLIST", "rule_type": "BINARY"},
+            ],
+        )
+        self.assertNotIn("preinstall_script", result)
 
     def test_binary_inside_disk_image(self) -> None:
-        events = patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
+        events = self.mount_events()
         result = self.hash_paths([f"{self.dmg_path}/bin/inside"])
-        hashed = sha_lines(result["preinstall_script"])
-        self.assertEqual(hashed, [INSIDE_TOOL_SHA])
+        self.assertEqual(rule_shas(result), [INSIDE_TOOL_SHA])
         self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
 
     def test_local_path_then_disk_image(self) -> None:
-        events = patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
+        events = self.mount_events()
         result = self.hash_paths([str(self.tool_one), f"{self.dmg_path}/bin/inside"])
-        hashed = sha_lines(result["preinstall_script"])
-        self.assertEqual(hashed, [TOOL_ONE_SHA, INSIDE_TOOL_SHA])
+        self.assertEqual(rule_shas(result), [TOOL_ONE_SHA, INSIDE_TOOL_SHA])
+        self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
+
+    def test_disk_image_then_local_path(self) -> None:
+        events = self.mount_events()
+        result = self.hash_paths([f"{self.dmg_path}/bin/inside", str(self.tool_one)])
+        self.assertEqual(rule_shas(result), [INSIDE_TOOL_SHA, TOOL_ONE_SHA])
+        self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
+
+    def test_two_binaries_in_one_disk_image_mount_it_once(self) -> None:
+        events = self.mount_events()
+        result = self.hash_paths([f"{self.dmg_path}/bin/inside", f"{self.dmg_path}/bin/inside-two"])
+        self.assertEqual(rule_shas(result), [INSIDE_TOOL_SHA, TOOL_TWO_SHA])
         self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
 
     def test_unreadable_binary_raises(self) -> None:
         unreadable = self.write_binary("bin/unreadable", TOOL_ONE, 0o311)
-        with self.assertRaisesRegex(ProcessorError, "Encoutered error .* getting sha256 from path"):
+        with self.assertRaisesRegex(ProcessorError, "Cannot hash .*unreadable"):
             self.hash_paths([str(unreadable)])
 
-    def test_unreadable_binary_in_disk_image_raises(self) -> None:
-        events = patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
+    def test_missing_binary_raises(self) -> None:
+        with self.assertRaisesRegex(ProcessorError, "Cannot hash .*missing"):
+            self.hash_paths([str(self.work_dir / "bin/missing")])
+
+    def test_empty_binary_raises(self) -> None:
+        empty = self.write_binary("bin/empty", b"", 0o755)
+        with self.assertRaisesRegex(ProcessorError, "empty or not executable"):
+            self.hash_paths([str(empty)])
+
+    def test_non_executable_binary_raises(self) -> None:
+        not_executable = self.write_binary("bin/data", TOOL_ONE, 0o644)
+        with self.assertRaisesRegex(ProcessorError, "empty or not executable"):
+            self.hash_paths([str(not_executable)])
+
+    def test_disk_image_unmounted_after_error(self) -> None:
+        events = self.mount_events()
         self.write_binary("mount/bin/unreadable", TOOL_ONE, 0o311)
-        with self.assertRaisesRegex(ProcessorError, "Error processing path .*unreadable"):
+        with self.assertRaisesRegex(ProcessorError, "Cannot hash .*unreadable"):
             self.hash_paths([f"{self.dmg_path}/bin/unreadable"])
-        self.assertEqual(events[0], ("mount", self.dmg_path))
+        self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
+
+    def test_empty_or_string_input_paths_raise(self) -> None:
+        empty_or_string: List[Any] = [[], str(self.tool_one)]
+        for input_paths in empty_or_string:
+            with self.subTest(input_paths=input_paths):
+                with self.assertRaisesRegex(ProcessorError, "must be a list of one or more"):
+                    self.hash_paths(input_paths)
 
     def test_required_inputs(self) -> None:
         with self.assertRaisesRegex(ProcessorError, "SantaUnsignedSha requires input_paths"):
             run_processor(PROCESSOR_CLASS, {})
 
-    @unittest.expectedFailure
-    def test_empty_input_paths_raises_processor_error(self) -> None:
-        # Defect: with no paths the loop never binds `dmg`, so `if dmg:` raises UnboundLocalError
-        # before main's own "Could not build list" ProcessorError.
-        with self.assertRaisesRegex(
-            ProcessorError, "Could not build list of binary shas from input"
-        ):
-            self.hash_paths([])
-
-    # Defect, in both tests below: check_and_hash returns False for these, main appends it anyway,
-    # and gen_preinstall's str + False raises TypeError before main's own ProcessorError. They are
-    # separate tests because an expected failure stops at its first failing subtest.
-    @unittest.expectedFailure
-    def test_empty_binary_raises_processor_error(self) -> None:
-        empty = self.write_binary("bin/empty", b"", 0o755)
-        with self.assertRaisesRegex(ProcessorError, "Could not build list of binary shas"):
-            self.hash_paths([str(empty)])
-
-    @unittest.expectedFailure
-    def test_non_executable_binary_raises_processor_error(self) -> None:
-        not_executable = self.write_binary("bin/data", TOOL_ONE, 0o644)
-        with self.assertRaisesRegex(ProcessorError, "Could not build list of binary shas"):
-            self.hash_paths([str(not_executable)])
-
-    @unittest.expectedFailure
-    def test_two_binaries_in_one_disk_image(self) -> None:
-        # Defect: main mounts once per path, which core refuses for an already-mounted image, and
-        # hashes every image path with the last path's dmg_source_path.
-        patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
-        result = self.hash_paths([f"{self.dmg_path}/bin/inside", f"{self.dmg_path}/bin/inside-two"])
-        hashed = sha_lines(result["preinstall_script"])
-        self.assertEqual(hashed, [INSIDE_TOOL_SHA, TOOL_TWO_SHA])
-
-    @unittest.expectedFailure
-    def test_disk_image_then_local_path_unmounts(self) -> None:
-        # Defect: after the loop, dmg_source_path and dmg describe the last path, so the image
-        # path is hashed as the mount point itself and the image is never unmounted.
-        events = patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
-        result = self.hash_paths([f"{self.dmg_path}/bin/inside", str(self.tool_one)])
-        hashed = sha_lines(result["preinstall_script"])
-        self.assertEqual(sorted(hashed), sorted([INSIDE_TOOL_SHA, TOOL_ONE_SHA]))
-        self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
-
-    @unittest.expectedFailure
-    def test_disk_image_unmounted_after_error(self) -> None:
-        # Defect: nothing in main unmounts in a finally, so a failed hash leaves the image mounted.
-        events = patch_dmg_mounts(self, PROCESSOR_CLASS, {self.dmg_path: str(self.mount_point)})
-        self.write_binary("mount/bin/unreadable", TOOL_ONE, 0o311)
-        with self.assertRaises(ProcessorError):
-            self.hash_paths([f"{self.dmg_path}/bin/unreadable"])
-        self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
-
 
 class SantaUnsignedShaStandaloneTests(unittest.TestCase):
     """Run standalone it exits 10 on any ProcessorError. A key=value argument is a string, which
-    this processor iterates character by character, so a standalone success is not reachable."""
+    the processor refuses, so a standalone success is not reachable."""
 
     def test_missing_input_exits_10(self) -> None:
         completed = run_standalone(self, PROCESSOR_PATH, ["verbose=0"])
         self.assertEqual(completed.returncode, 10)
         self.assertIn(b"requires input_paths", completed.stderr)
+
+    def test_string_input_exits_10(self) -> None:
+        completed = run_standalone(self, PROCESSOR_PATH, ["input_paths=/bin/sh", "verbose=0"])
+        self.assertEqual(completed.returncode, 10)
+        self.assertIn(b"must be a list", completed.stderr)
 
 
 if __name__ == "__main__":
