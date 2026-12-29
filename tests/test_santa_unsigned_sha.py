@@ -105,16 +105,20 @@ class SantaUnsignedShaTests(unittest.TestCase):
         ):
             self.hash_paths([])
 
+    # Defect, in both tests below: check_and_hash returns False for these, main appends it anyway,
+    # and gen_preinstall's str + False raises TypeError before main's own ProcessorError. They are
+    # separate tests because an expected failure stops at its first failing subtest.
     @unittest.expectedFailure
-    def test_empty_or_non_executable_binary_raises_processor_error(self) -> None:
-        # Defect: check_and_hash returns False for these, main appends it anyway, and
-        # gen_preinstall's str + False raises TypeError before main's own ProcessorError.
+    def test_empty_binary_raises_processor_error(self) -> None:
         empty = self.write_binary("bin/empty", b"", 0o755)
+        with self.assertRaisesRegex(ProcessorError, "Could not build list of binary shas"):
+            self.hash_paths([str(empty)])
+
+    @unittest.expectedFailure
+    def test_non_executable_binary_raises_processor_error(self) -> None:
         not_executable = self.write_binary("bin/data", TOOL_ONE, 0o644)
-        for input_path in (empty, not_executable):
-            with self.subTest(input_path=input_path.name):
-                with self.assertRaisesRegex(ProcessorError, "Could not build list of binary shas"):
-                    self.hash_paths([str(input_path)])
+        with self.assertRaisesRegex(ProcessorError, "Could not build list of binary shas"):
+            self.hash_paths([str(not_executable)])
 
     @unittest.expectedFailure
     def test_two_binaries_in_one_disk_image(self) -> None:
