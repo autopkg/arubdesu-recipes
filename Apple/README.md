@@ -6,7 +6,7 @@ These recipes find packages in Apple's public software update catalog: the macOS
 | --- | --- | --- |
 | `MacOSInstallAssistant.download` | `com.github.autopkg.arubdesu-recipes.macosinstallassistant.download` | downloads the highest-versioned macOS installer package and verifies its signature |
 | `AppleIPSW.download` | `com.github.autopkg.arubdesu-recipes.appleipsw.download` | downloads the IPSW Apple currently signs for `MODEL`, or the newest macOS IPSW when `MODEL` is empty |
-| `AppleSimulatorRuntime.download`, `.pkg`, `.munki` | `com.github.autopkg.arubdesu-recipes.applesimulatorruntime.download`, `.applesimulatorruntime.pkg`, `.munki.applesimulatorruntime` | downloads, checks and unpacks the newest simulator runtime for `PLATFORM`; packages it with a postinstall that adds it to Xcode; imports that into Munki as an `update_for` Xcode |
+| `AppleSimulatorRuntime.download`, `.pkg`, `.munki`, `.install` | `com.github.autopkg.arubdesu-recipes.applesimulatorruntime.download`, `.applesimulatorruntime.pkg`, `.munki.applesimulatorruntime`, `.install.applesimulatorruntime` | downloads, checks and unpacks the newest simulator runtime for `PLATFORM`; packages it with a postinstall that adds it to Xcode; imports that into Munki as an `update_for` Xcode, or installs it on the build Mac |
 | `MacOSInstallAssistant.munki` | `com.github.autopkg.arubdesu-recipes.munki.macosinstallassistant` | imports it into Munki |
 | `MacOSInstallAssistant.install` | `com.github.autopkg.arubdesu-recipes.install.macosinstallassistant` | installs it on the build Mac |
 | `AppleCLTools.download` | `com.github.autopkg.arubdesu-recipes.applecltools.download` | downloads every component package of the highest-versioned Command Line Tools product, and its .dist |
@@ -221,7 +221,7 @@ Tested on macOS Sequoia 15.6.1 through Munki 7.4.2: Pro Video Formats 3.2 instal
 
 ## Simulator runtimes and IPSWs
 
-These come from other Apple feeds rather than the software update catalog. IPSWs have a download recipe. Simulator runtimes have download, pkg and munki recipes, one override per platform.
+These come from other Apple feeds rather than the software update catalog. IPSWs have a download recipe. Simulator runtimes have download, pkg, munki and install recipes, one override per platform. IPSWs have no install recipe: an IPSW restores a device or makes a VM, and does not install on the build Mac.
 
 None of these recipes delete an older build from the recipe's cache, as no recipe or processor in the autopkg organization prunes old downloads. Each new runtime build adds its archive and, with the pkg recipe, its package, each about the size of the archive (9.0 GB for iOS 27.3); the unpacker replaces the one unpacked asset in each recipe cache. Each new IPSW adds its file (25.7 GB for macOS 27.3.1), so the cache grows until the admin deletes old builds.
 
@@ -281,7 +281,7 @@ The postinstall needs Xcode on the Mac, selected with `xcode-select`. `FileCreat
 
 1. Stops with exit 1 when `xcrun --find simctl` finds no `simctl`, which is the case when only the Command Line Tools are selected.
 2. Runs `xcodebuild -runFirstLaunch` when `xcodebuild -checkFirstLaunchStatus` says Xcode's first-launch setup, which installs CoreSimulator, is still needed. Exit 2 when it fails.
-3. When `xcrun simctl runtime list` already shows this build as `(Ready)`, deletes the image and the empty `SimulatorRuntimes` folder and exits 0. Without this check, installing the package again fails: on 2026-12-29 `simctl` registered the second copy as *Unusable - Duplicate of <UUID>* (SimDiskImageErrorDomain code 5) and the postinstall exited 3. That entry and a second Inbox copy stayed until the next restart.
+3. When `xcrun simctl runtime list` already shows this build as `(Ready)`, deletes the image and the empty `SimulatorRuntimes` folder and exits 0. Without this check, installing the package again fails: on 2026-12-29 `simctl` registered the second copy as `Unusable - Duplicate of <UUID>` (SimDiskImageErrorDomain code 5) and the postinstall exited 3. That entry and a second Inbox copy stayed until the next restart.
 4. Runs `xcrun simctl runtime add --move` on the image, which moves it to `/Library/Developer/CoreSimulator/Images/<UUID>.dmg` and records it there. Exit 3 when it fails.
 
 Measured on 2026-12-28 and 2026-12-29 in macOS 27.3.1 VMs with Xcode 27.3 and watchOS 27.3 (a 3.9 GB image):
@@ -307,6 +307,12 @@ Imports the package with `update_for` set to `XCODE_MUNKI_NAME` (default `Xcode`
 - `display_name` is Apple's name for the build and the build, such as `iOS 27.3 beta 2 Simulator Runtime (24C5049d)`, so admins who set `include_betas` can tell betas, RCs and releases apart.
 - `installcheck_script` exits 1, which tells Munki not to install, when `xcrun simctl runtime list` lists this build as `(Ready)`, the same check the postinstall makes. A runtime Xcode downloaded itself counts too, so Munki does not install it again, while an `Unusable` entry for the build does not stop an install.
 - `uninstall_script` runs `xcrun simctl runtime delete <build>`; simctl accepts a build there.
+
+### `AppleSimulatorRuntime.install`
+
+Runs `Installer` on `%pkg_path%`, after the pkg recipe's steps, so the postinstall above adds the runtime to the build Mac's selected Xcode, with the same needs and exit codes. When the build is already `(Ready)`, the postinstall deletes the staged image and exits 0. AutoPkg's `Installer` skips the install when the pkg recipe built no new package.
+
+Tested on 2026-12-30 in a macOS 27.3.1 (26C91) Tart VM with AutoPkg 3.0.0 and Xcode 27.3, first launch not yet run, with `-k PLATFORM=watchOS -k NAME=watchOSSimulatorRuntime`: from an empty cache, the run downloaded, unpacked and packaged watchOS 27.3 (24S308) and installed it in 4 minutes; the postinstall ran Xcode's first launch, `simctl` listed the runtime `(Ready)`, the receipt `com.github.arubdesu.simulator-runtime.watchOS` was 27.3.0.3, and `/private/tmp/SimulatorRuntimes` was gone. A second run printed `Installer: Skipping installation: no new package.`
 
 ### `AppleIPSWProvider`
 

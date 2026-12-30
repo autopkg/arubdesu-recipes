@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Downloads the newest stable OpenVox agent for MAJOR_VERSION and ARCH and imports it into Munki, limited to ARCH Macs on macOS 13 or later. Import arm64 and x86_64 with one override each. See OpenVox/README.md.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.munki.OpenVoxAgent</string>
+	<key>Input</key>
+	<dict>
+		<key>NAME</key>
+		<string>OpenVoxAgent</string>
+		<key>MUNKI_REPO_SUBDIR</key>
+		<string>support/OpenVox</string>
+		<key>pkginfo</key>
+		<dict>
+			<key>catalogs</key>
+			<array>
+				<string>testing</string>
+			</array>
+			<key>description</key>
+			<string>OpenVox is the community-maintained fork of Puppet, a configuration management tool that enforces a declared state on each Mac.</string>
+			<key>developer</key>
+			<string>Vox Pupuli</string>
+			<key>display_name</key>
+			<string>OpenVox Agent</string>
+			<key>minimum_os_version</key>
+			<string>13.0</string>
+			<key>name</key>
+			<string>%NAME%</string>
+			<key>supported_architectures</key>
+			<array>
+				<string>%ARCH%</string>
+			</array>
+			<key>unattended_install</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>ParentRecipe</key>
+	<string>com.github.autopkg.arubdesu-recipes.download.OpenVoxAgent</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiImporter</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_path</key>
+				<string>%pathname%</string>
+				<key>repo_subdirectory</key>
+				<string>%MUNKI_REPO_SUBDIR%</string>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

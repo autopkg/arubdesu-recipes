@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Description</key>
+	<string>Downloads the newest stable OpenVox agent disk image for MAJOR_VERSION (9 or 8) and ARCH (arm64 or x86_64) from downloads.voxpupuli.org, and checks the signature of the package inside. OpenVox is the community fork of Puppet; the version comes from OpenVoxProject/openvox's GitHub releases. See OpenVox/README.md.</string>
+	<key>Identifier</key>
+	<string>com.github.autopkg.arubdesu-recipes.download.OpenVoxAgent</string>
+	<key>Input</key>
+	<dict>
+		<key>NAME</key>
+		<string>OpenVoxAgent</string>
+		<key>MAJOR_VERSION</key>
+		<string>9</string>
+		<key>ARCH</key>
+		<string>arm64</string>
+	</dict>
+	<key>MinimumVersion</key>
+	<string>2.0.0</string>
+	<key>Process</key>
+	<array>
+		<dict>
+			<key>Processor</key>
+			<string>com.github.arubdesu.shared/GitHubLatestStableProvider</string>
+			<key>Arguments</key>
+			<dict>
+				<key>github_repo</key>
+				<string>OpenVoxProject/openvox</string>
+				<key>version_prefix</key>
+				<string>%MAJOR_VERSION%.</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>URLDownloader</string>
+			<key>Arguments</key>
+			<dict>
+				<key>url</key>
+				<string>https://downloads.voxpupuli.org/mac/openvox%MAJOR_VERSION%/openvox-agent-%version%-1.macos.all.%ARCH%.dmg</string>
+				<key>filename</key>
+				<string>openvox-agent-%version%-1.macos.all.%ARCH%.dmg</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>CodeSignatureVerifier</string>
+			<key>Arguments</key>
+			<dict>
+				<key>input_path</key>
+				<string>%pathname%/openvox-agent-*-installer.pkg</string>
+				<key>expected_authority_names</key>
+				<array>
+					<string>Developer ID Installer: Overlook InfraTech, Inc. (7952TDBYDV)</string>
+					<string>Developer ID Certification Authority</string>
+					<string>Apple Root CA</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

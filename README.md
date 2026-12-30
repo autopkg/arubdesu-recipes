@@ -56,6 +56,10 @@ If all three land, `GitHubLatestStableProvider` becomes a thin shim over the cor
 
 `Apple/` finds packages in Apple's software update catalog: macOS installers, the Command Line Tools component package, and from that, Apple's Git with its keychain credential helper, packaged without the rest of the Command Line Tools (`AppleGit`). `Apple/README.md` covers the catalog, the processor's control flow and its origin in macadmins/sofa, and each recipe.
 
+### OpenVox agent
+
+`OpenVox/` downloads, imports into Munki or installs the OpenVox agent, the community fork of Puppet, and replaces the deprecated `Puppetlabs/PuppetEnterpriseAgent` recipes. [OpenVox/README.md](OpenVox/README.md) covers the inputs, each recipe's control flow and what was tested.
+
 ### The two audit recipes
 
 `TerraformLockAudit.audit` and `PreCommitPinAudit.audit` download nothing and install nothing. Their output is a JSON report, written by default into each recipe's own AutoPkg cache directory.
