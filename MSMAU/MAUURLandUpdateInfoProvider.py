@@ -18,15 +18,13 @@
 
 from __future__ import absolute_import
 
-from autopkglib import Processor, ProcessorError, URLGetter
+from plistlib import loads as readPlistFromString
 
-# from distutils.version import LooseVersion
-# from operator import itemgetter
-
-try:
-    from plistlib import loads as readPlistFromString  # Python 3
-except ImportError:
-    from plistlib import readPlistFromString  # Python 2
+# pyright: reportMissingImports=false
+from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
+    ProcessorError,
+    URLGetter,
+)
 
 __all__ = ["MAUURLandUpdateInfoProvider"]
 
@@ -40,18 +38,23 @@ MUNKI_UPDATE_NAME = "Microsoft Auto Update"
 
 class MAUURLandUpdateInfoProvider(URLGetter):
     """Provides a download URL for the most recent version of MAU."""
+
     input_variables = {
         "culture_code": {
             "required": False,
-            "description": ("See "
+            "description": (
+                "See "
                 "http://msdn.microsoft.com/en-us/library/ee825488(v=cs.20).aspx"
                 " for a table of CultureCodes Defaults to 0409, which "
-                "corresponds to en-US (English - United States)"),
+                "corresponds to en-US (English - United States)"
+            ),
         },
         "base_url": {
             "required": False,
-            "description": ("Default is %s. If this is given, culture_code "
-                "is ignored." % (BASE_URL % CULTURE_CODE)),
+            "description": (
+                "Default is %s. If this is given, culture_code "
+                "is ignored." % (BASE_URL % CULTURE_CODE)
+            ),
         },
     }
     output_variables = {
@@ -59,12 +62,10 @@ class MAUURLandUpdateInfoProvider(URLGetter):
             "description": "URL to the latest MAU installer.",
         },
         "additional_pkginfo": {
-            "description":
-                "Some pkginfo fields extracted from the Microsoft metadata.",
+            "description": "Some pkginfo fields extracted from the Microsoft metadata.",
         },
         "display_name": {
-            "description":
-                "The name of the package that includes the version.",
+            "description": "The name of the package that includes the version.",
         },
         "version": {
             "description": "Version, as per Title key in MAU feed",
@@ -74,8 +75,7 @@ class MAUURLandUpdateInfoProvider(URLGetter):
 
     def getAppPath(self, item):
         """less hardcoding, finds path to app via feed metadata item"""
-        app_path = item.get("UpdateBaseSearchPath",
-                            "/Library/Application Support/Microsoft/MAU2.0")
+        app_path = item.get("UpdateBaseSearchPath", "/Library/Application Support/Microsoft/MAU2.0")
         return app_path
 
     def getInstallsItems(self, item):
@@ -86,7 +86,7 @@ class MAUURLandUpdateInfoProvider(URLGetter):
             "CFBundleVersion": self.getVersion(item),
             "path": ("%s/Contents/Info.plist" % app_path),
             "type": "bundle",
-            "version_comparison_key": "CFBundleShortVersionString"
+            "version_comparison_key": "CFBundleShortVersionString",
         }
         return [installs_item]
 
@@ -97,16 +97,10 @@ class MAUURLandUpdateInfoProvider(URLGetter):
 
     def valueToOSVersionString(self, value):
         """Converts a value to an OS X version number"""
-        # Map string type for both Python 2 and Python 3.
-        try:
-            _ = basestring
-        except NameError:
-            basestring = str  # pylint: disable=W0622
-
         if isinstance(value, int):
             version_str = hex(value)[2:]
-        elif isinstance(value, basestring):
-            if value.startswith('0x'):
+        elif isinstance(value, str):
+            if value.startswith("0x"):
                 version_str = value[2:]
         # OS versions are encoded as hex:
         # 4184 = 0x1058 = 10.5.8
@@ -124,8 +118,8 @@ class MAUURLandUpdateInfoProvider(URLGetter):
                 minor = int(version_str[2], 16)
             if len(version_str) > 3:
                 patch = int(version_str[3], 16)
-        except ValueError:
-            raise ProcessorError("Unexpected value in version: %s" % value)
+        except ValueError as err:
+            raise ProcessorError("Unexpected value in version: %s" % value) from err
         return "%s.%s.%s" % (major, minor, patch)
 
     def get_mauInstaller_info(self):
@@ -142,7 +136,7 @@ class MAUURLandUpdateInfoProvider(URLGetter):
         try:
             data = self.download(base_url, headers=headers)
         except Exception as err:
-            raise ProcessorError("Can't download %s: %s" % (base_url, err))
+            raise ProcessorError("Can't download %s: %s" % (base_url, err)) from err
 
         item = readPlistFromString(data)[-1]
 
@@ -156,8 +150,8 @@ class MAUURLandUpdateInfoProvider(URLGetter):
         pkginfo["description"] = "<html>%s</html>" % item["Short Description"]
         pkginfo["display_name"] = item["Title"]
         pkginfo["version"] = self.getVersion(item)
-        max_os = self.valueToOSVersionString(item['Max OS'])
-        min_os = self.valueToOSVersionString(item['Min OS'])
+        max_os = self.valueToOSVersionString(item["Max OS"])
+        min_os = self.valueToOSVersionString(item["Min OS"])
         if max_os != "0.0.0":
             pkginfo["maximum_os_version"] = max_os
         if min_os != "0.0.0":
@@ -167,7 +161,7 @@ class MAUURLandUpdateInfoProvider(URLGetter):
             pkginfo["installs"] = installs_items
             self.env["version"] = self.getVersion(item)
 
-        pkginfo['name'] = self.env.get("munki_update_name", MUNKI_UPDATE_NAME)
+        pkginfo["name"] = self.env.get("munki_update_name", MUNKI_UPDATE_NAME)
         self.env["additional_pkginfo"] = pkginfo
         self.env["display_name"] = pkginfo["display_name"]
         self.output("Additional pkginfo: %s" % self.env["additional_pkginfo"])

@@ -416,6 +416,11 @@ class TerraformLockAuditorTests(unittest.TestCase):
             with self.subTest(lower=lower, higher=higher):
                 self.assertLess(version_key(lower), version_key(higher))
 
+    def test_hyphen_in_build_metadata_is_not_a_prerelease(self) -> None:
+        route_versions(self.fake, "example-org", "built", "1.0.0", "1.1.0+build-1")
+        pin = self.audit_one_lock(lock_text((f"{REGISTRY}/example-org/built", "1.0.0")))
+        self.assertEqual((pin["status"], pin["latest_stable"]), ("stale", "1.1.0+build-1"))
+
     def test_release_sorts_after_its_prereleases(self) -> None:
         # APLooseVersion ranks 1.0.0-beta1 above 1.0.0; Terraform and SemVer put it below.
         route_versions(self.fake, "example-org", "shipped", "1.0.0-beta1", "1.0.0")

@@ -104,6 +104,9 @@ class AppleSimulatorRuntimeUnpacker(Processor):
             raise ProcessorError("destination_path or RECIPE_CACHE_DIR must be set.")
         destination = Path(self.env.get("destination_path") or Path(cache_dir) / "unpacked")
         requirement = str(self.env.get("requirement") or "anchor apple")
+        if archive_path.resolve().is_relative_to(destination.resolve()):
+            # Emptying the destination would delete the archive before it is read.
+            raise ProcessorError(f"archive_path {archive_path} is inside {destination}.")
         try:
             archive_stat = archive_path.stat()
         except OSError as stat_error:
@@ -132,7 +135,7 @@ class AppleSimulatorRuntimeUnpacker(Processor):
             # The default folder is this processor's own. A destination_path given as input is
             # emptied only when it is new or empty, or holds this processor's record or marker and
             # nothing it does not write, so the archive or a file of the caller's is never deleted.
-            if destination.exists() and not destination.is_dir():
+            if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
                 raise ProcessorError(f"destination_path {destination} is not a folder.")
             if self.env.get("destination_path") and destination.is_dir():
                 owned = record_path.is_file() or (destination / OWNER_MARKER_NAME).is_file()

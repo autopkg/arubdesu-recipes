@@ -57,10 +57,11 @@ PRUNED_DIRECTORY_NAMES = frozenset(
         "dist",
     )
 )
-# HTTPS, ssh:// (SSH over port 443 too) and scp-style git@github.com:owner/repo all name a
-# repo the API can look up.
+# HTTPS, ssh:// (port 22 named or not, or SSH over port 443) and scp-style
+# git@github.com:owner/repo all name a repo the API can look up.
 GITHUB_REPO_URL = re.compile(
-    r"^(?:https?://(?:www\.)?github\.com/|ssh://(?:git@)?(?:ssh\.)?github\.com(?::443)?/"
+    r"^(?:https?://(?:www\.)?github\.com/"
+    r"|ssh://(?:git@)?(?:github\.com(?::22)?|(?:ssh\.)?github\.com:443)/"
     r"|git@github\.com:)"
     r"([^/]+)/([^/]+?)(?:\.git)?/?$"
 )

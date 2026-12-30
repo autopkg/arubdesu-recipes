@@ -140,6 +140,13 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
     }
 
     def main(self) -> None:
+        packages: List[Dict[str, Any]] = self.env["product_packages"]
+        if not packages:
+            raise ProcessorError("product_packages is empty.")
+        # Checked before any folder is made or pruned: a refused selection keeps the cache, and
+        # a same-named file in a given download_dir, never verified, cannot become pathname.
+        if self.env["package_filename"] not in {package["filename"] for package in packages}:
+            raise ProcessorError(f"The product has no {self.env['package_filename']}.")
         cache_dir = self.env.get("RECIPE_CACHE_DIR")
         download_dir = self.env.get("download_dir")
         # Only the default folder belongs to this processor, so only its other products go.
@@ -160,13 +167,6 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
                     os.unlink(record_path)
                 self.output(f"Removing {other}, an earlier product")
                 shutil.rmtree(other)
-        packages: List[Dict[str, Any]] = self.env["product_packages"]
-        if not packages:
-            raise ProcessorError("product_packages is empty.")
-        # Checked before any download: a file of that name already in a given download_dir
-        # was not verified against this catalog and must not become pathname.
-        if self.env["package_filename"] not in {package["filename"] for package in packages}:
-            raise ProcessorError(f"The product has no {self.env['package_filename']}.")
         if truthy(self.env.get("only_package_filename")):
             # A list comprehension keeping the one package the recipe goes on to use.
             packages = [

@@ -549,6 +549,8 @@ class PreCommitPinAuditorTests(unittest.TestCase):
             ("git@github.com:example-org/url-hooks.git", "example-org/url-hooks"),
             ("ssh://git@github.com/example-org/url-hooks.git", "example-org/url-hooks"),
             ("ssh://git@ssh.github.com:443/example-org/url-hooks.git", "example-org/url-hooks"),
+            ("ssh://git@github.com:22/example-org/url-hooks.git", "example-org/url-hooks"),
+            ("ssh://git@github.com:2222/example-org/url-hooks.git", ""),
             ("git@gitlab.example.com:example-org/url-hooks", ""),
             ("https://github.com/example-org", ""),
             ("https://gitlab.example.com/example-org/url-hooks", ""),

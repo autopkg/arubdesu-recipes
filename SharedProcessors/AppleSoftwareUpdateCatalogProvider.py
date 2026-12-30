@@ -492,7 +492,11 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         gating: Dict[str, Any] = {
             key: winner[key] for key in ("minimum_os_version", "maximum_os_version") if winner[key]
         }
-        apple_silicon_from_major = str(self.env.get("apple_silicon_from_major") or "")
+        apple_silicon_from_major = str(self.env.get("apple_silicon_from_major") or "").strip()
+        if apple_silicon_from_major and not apple_silicon_from_major.isdigit():
+            raise ProcessorError(
+                f"apple_silicon_from_major must be a whole number, got {apple_silicon_from_major!r}"
+            )
         winner_major = winner["version"].split(".")[0]
         if winner["host_architectures"]:
             gating["supported_architectures"] = winner["host_architectures"].split(",")

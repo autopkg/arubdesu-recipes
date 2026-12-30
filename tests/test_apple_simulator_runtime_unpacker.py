@@ -220,6 +220,18 @@ class UnpackerTests(unittest.TestCase):
         with self.assertRaisesRegex(ProcessorError, "holds files this processor did not write"):
             self.run_unpacker(destination_path=str(fresh))
         self.assertEqual((fresh / "notes.txt").read_text(encoding="utf-8"), "the caller's")
+        # An archive inside the destination is refused before emptying it would delete it.
+        inside = fresh / "unpacked" / "runtime.aar"
+        inside.write_bytes(self.archive_path.read_bytes())
+        with self.assertRaisesRegex(ProcessorError, "is inside"):
+            self.run_unpacker(destination_path=str(fresh), archive_path=str(inside))
+        self.assertTrue(inside.is_file())
+        # A symlink, even to a folder, is refused rather than followed or replaced.
+        linked = self.cache_path / "linked"
+        linked.symlink_to(self.cache_path / "empty-target")
+        (self.cache_path / "empty-target").mkdir()
+        with self.assertRaisesRegex(ProcessorError, "is not a folder"):
+            self.run_unpacker(destination_path=str(linked))
         # A file where the folder should be is refused, not deleted.
         a_file = self.cache_path / "a-file"
         a_file.write_text("the caller's", encoding="utf-8")

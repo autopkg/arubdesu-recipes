@@ -129,6 +129,17 @@ class CatalogProviderTests(unittest.TestCase):
         )
         self.assertEqual(env["version"].split(".")[0], "26")
         self.assertNotIn("supported_architectures", env["additional_pkginfo"])
+        # A value that is not a whole number is refused, not ignored, and a padded one is read.
+        for not_whole in ("27.0", "twenty"):
+            with self.subTest(apple_silicon_from_major=not_whole):
+                with self.assertRaisesRegex(ProcessorError, "must be a whole number"):
+                    self.run_provider(
+                        package_filename="InstallAssistant.pkg", apple_silicon_from_major=not_whole
+                    )
+        env = self.run_provider(
+            package_filename="InstallAssistant.pkg", apple_silicon_from_major=" 27 "
+        )
+        self.assertEqual(env["additional_pkginfo"]["supported_architectures"], ["arm64"])
 
     def test_installer_is_highest_version_not_newest_post(self) -> None:
         env = self.run_provider(package_filename="InstallAssistant.pkg")

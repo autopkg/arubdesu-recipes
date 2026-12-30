@@ -30,6 +30,23 @@ jobs:
           ref: c36e58f8d3d8ddb70b6c2d848d2ceca7f767ce5c # v3.0.0
           path: autopkg-src
           persist-credentials: false
+      # Recipes whose parent or shared processor is in another repo; tests/test_recipe_preflight.py
+      # runs AutoPkg's preflight on them with these on the search path. Pinned, since loading a
+      # processor runs its code.
+      - name: Check out n8felton-recipes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: autopkg/n8felton-recipes
+          ref: 00e246b35fddae1577fcb6b04c813766d3845c99 # master, 2026-12-16
+          path: other-repos/n8felton-recipes
+          persist-credentials: false
+      - name: Check out dataJAR-recipes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: autopkg/dataJAR-recipes
+          ref: f8a920574ed117fb1c29a7dba97d01eae65387e7 # master, 2026-12-23
+          path: other-repos/dataJAR-recipes
+          persist-credentials: false
       - id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -46,6 +63,7 @@ jobs:
           AUTOPKG_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           AUTOPKGLIB_DIR: ${{ github.workspace }}/autopkg-src/Code
           AUTOPKG_VENV: ${{ runner.temp }}/apkgvenv
+          PREFLIGHT_RECIPE_REPOS: ${{ github.workspace }}/other-repos/n8felton-recipes:${{ github.workspace }}/other-repos/dataJAR-recipes
         run: ./run-tests.sh
       - name: Mark changed lines no test runs
         if: github.event_name == 'pull_request' && matrix.python-version == '3.11'

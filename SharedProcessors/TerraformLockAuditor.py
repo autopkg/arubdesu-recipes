@@ -668,7 +668,12 @@ class TerraformLockAuditor(URLGetter):
         include_prereleases = truthy(self.env.get("include_prereleases"))
         ranked: List[Tuple[Any, str]] = []
         for candidate in versions:
-            if "-" in candidate and not include_prereleases:
+            try:
+                is_prerelease = bool(version_parts(candidate)[1])
+            except ValueError:
+                # Unreadable: kept, and version_key sorts it lowest.
+                is_prerelease = False
+            if is_prerelease and not include_prereleases:
                 continue
             if major_prefix and not candidate.startswith(major_prefix):
                 continue

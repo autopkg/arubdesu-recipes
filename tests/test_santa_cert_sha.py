@@ -75,7 +75,7 @@ class SantaCertShaTests(unittest.TestCase):
         silent = write_stub_binary(self, "santactl")
         redirect_hardcoded_binary(self, PROCESSOR_CLASS, SANTACTL, silent)
         with self.assertRaisesRegex(
-            ProcessorError, "Encoutered error processing fileinfo for path"
+            ProcessorError, "Encountered error processing fileinfo for path"
         ):
             self.check()
 

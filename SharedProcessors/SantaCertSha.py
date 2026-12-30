@@ -95,7 +95,7 @@ class SantaCertSha(DmgMounter):
                 "santactl fileinfo failed: {}".format(santactl_error)
             ) from santactl_error
         if not dev_cert_sha:
-            raise ProcessorError("Encoutered error processing fileinfo for path")
+            raise ProcessorError("Encountered error processing fileinfo for path")
         return dev_cert_sha
 
     def main(self):

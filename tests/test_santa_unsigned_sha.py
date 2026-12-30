@@ -126,7 +126,8 @@ class SantaUnsignedShaTests(unittest.TestCase):
         self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
 
     def test_empty_or_string_input_paths_raise(self) -> None:
-        empty_or_string: List[Any] = [[], str(self.tool_one)]
+        # A plist integer or dict is not a list either; a dict would iterate its keys.
+        empty_or_string: List[Any] = [[], str(self.tool_one), 123, {str(self.tool_one): True}]
         for input_paths in empty_or_string:
             with self.subTest(input_paths=input_paths):
                 with self.assertRaisesRegex(ProcessorError, "must be a list of one or more"):

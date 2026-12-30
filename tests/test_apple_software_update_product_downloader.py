@@ -159,6 +159,15 @@ class ProductDownloaderTests(unittest.TestCase):
         self.assertFalse(self.product_dir.exists())
         self.assertFalse((self.cache_dir / SELECTION_RECORD).exists())
 
+    def test_refused_selection_keeps_the_earlier_product(self) -> None:
+        self.run_downloader()
+        other_package = {**self.packages[0], "filename": "Other.pkg"}
+        with self.assertRaisesRegex(ProcessorError, "The product has no Main.pkg"):
+            self.run_downloader(product_key="000-00004", product_packages=[other_package])
+        self.assertTrue((self.product_dir / "Main.pkg").is_file())
+        self.assertEqual(self.record(), {"product_key": PRODUCT_KEY, "version": VERSION})
+        self.assertFalse((self.product_dir.parent / "000-00004").exists())
+
     def test_version_is_required(self) -> None:
         env = {
             "product_packages": self.packages,

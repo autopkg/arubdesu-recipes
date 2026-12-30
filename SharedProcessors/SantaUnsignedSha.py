@@ -57,7 +57,7 @@ class SantaUnsignedSha(DmgMounter):
 
     def main(self) -> None:
         input_paths = self.env["input_paths"]
-        if isinstance(input_paths, str) or not input_paths:
+        if not isinstance(input_paths, list) or not input_paths:
             raise ProcessorError("input_paths must be a list of one or more paths")
         mounted: List[str] = []
         rules: List[Dict[str, str]] = []
