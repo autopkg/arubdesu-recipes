@@ -17,7 +17,7 @@ specifically for each OS, we're setting the 'minimum_os_version' and 'maximum_os
 		<key>NAME</key>
 		<string>PuppetEnterpriseAgent</string>
 		<key>OS_VERSION</key>
-		<string>11</string>
+		<string>14</string>
 		<key>pkginfo</key>
 		<dict>
 			<key>catalogs</key>
@@ -30,10 +30,14 @@ specifically for each OS, we're setting the 'minimum_os_version' and 'maximum_os
 			<string>Puppet Enterprise Agent</string>
 			<key>name</key>
 			<string>PuppetEnterpriseAgent</string>
+			<key>supported_architectures</key>
+			<array>
+				<string>%ARCH%</string>
+			</array>
 			<key>minimum_os_version</key>
-			<string>10.%OS_VERSION%.0</string>
+			<string>%OS_VERSION%.0</string>
 			<key>maximum_os_version</key>
-			<string>10.%OS_VERSION%.99</string>
+			<string>%OS_VERSION%.99</string>
 			<key>developer</key>
 			<string>Puppetlabs</string>
 			<key>unattended_install</key>

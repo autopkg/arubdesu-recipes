@@ -58,45 +58,6 @@
 				</array>
 			</dict>
 		</dict>
-		<dict>
-			<key>Processor</key>
-			<string>FlatPkgUnpacker</string>
-			<key>Arguments</key>
-			<dict>
-				<key>flat_pkg_path</key>
-				<string>%pathname%</string>
-				<key>destination_path</key>
-				<string>%RECIPE_CACHE_DIR%/unpack</string>
-				<key>purge_destination</key>
-				<true/>
-			</dict>
-		</dict>
-		<dict>
-			<key>Processor</key>
-			<string>PkgPayloadUnpacker</string>
-			<key>Arguments</key>
-			<dict>
-				<key>pkg_payload_path</key>
-				<string>%RECIPE_CACHE_DIR%/unpack/Office15_autoupdate_updater.pkg/Payload</string>
-				<key>destination_path</key>
-				<string>%RECIPE_CACHE_DIR%/app</string>
-				<key>purge_destination</key>
-				<true/>
-			</dict>
-		</dict>
-		<dict>
-			<key>Processor</key>
-			<string>com.github.arubdesu.shared/SantaCertSha</string>
-			<key>Arguments</key>
-			<dict>
-				<key>DISABLE_APP_SIGNATURE_VERIFICATION</key>
-				<true/>
-				<key>input_path</key>
-				<string>%RECIPE_CACHE_DIR%/app/*.app</string>
-				<key>destination_sha_text_path</key>
-				<string>%RECIPE_CACHE_DIR%/unpack</string>
-			</dict>
-		</dict>
 	</array>
 </dict>
 </plist>

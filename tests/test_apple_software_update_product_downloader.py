@@ -199,12 +199,37 @@ class ProductDownloaderTests(unittest.TestCase):
         self.product_dir.mkdir()
         (self.product_dir / "Dropped.pkg").write_bytes(b"old")
         (self.product_dir / "Main.pkg.download").write_bytes(b"interrupted")
-        env = self.run_downloader(download_dir=str(products_dir))
+        env = self.run_downloader()
         # The product folders left, and the files in this product's.
         self.assertEqual([path.name for path in products_dir.iterdir()], [PRODUCT_KEY])
         self.assertEqual(
             sorted(path.name for path in Path(env["product_dir"]).iterdir()),
             ["Extra.pkg", "Main.pkg", "product.dist"],
+        )
+
+    def test_given_download_dir_keeps_other_folders(self) -> None:
+        shared_dir = self.cache_dir / "shared"
+        (shared_dir / "Unrelated").mkdir(parents=True)
+        # A package another recipe sharing this folder downloaded into the same product.
+        (shared_dir / PRODUCT_KEY).mkdir()
+        (shared_dir / PRODUCT_KEY / "Other.pkg").write_bytes(b"kept")
+        env = self.run_downloader(download_dir=str(shared_dir), only_package_filename="True")
+        self.assertEqual((shared_dir / PRODUCT_KEY / "Other.pkg").read_bytes(), b"kept")
+        # Folders left in the given download_dir.
+        self.assertEqual(
+            sorted(path.name for path in shared_dir.iterdir()), [PRODUCT_KEY, "Unrelated"]
+        )
+        self.assertEqual(env["product_dir"], str(shared_dir / PRODUCT_KEY))
+
+    def test_package_not_in_catalog_is_refused_before_download(self) -> None:
+        # A same-named file left in a given download_dir by an earlier product is not verified.
+        shared_dir = self.cache_dir / "shared"
+        (shared_dir / PRODUCT_KEY).mkdir(parents=True)
+        (shared_dir / PRODUCT_KEY / "Old.pkg").write_bytes(b"unverified")
+        with self.assertRaisesRegex(ProcessorError, "The product has no Old.pkg"):
+            self.run_downloader(download_dir=str(shared_dir), package_filename="Old.pkg")
+        self.assertEqual(
+            sorted(path.name for path in (shared_dir / PRODUCT_KEY).iterdir()), ["Old.pkg"]
         )
 
     def test_only_package_filename(self) -> None:
@@ -272,11 +297,9 @@ class ProductDownloaderTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaisesRegex(ProcessorError, message):
                 self.run_downloader(inputs)
 
-    @unittest.expectedFailure
     def test_download_dir_without_recipe_cache_dir(self) -> None:
-        # Defect: with download_dir and no RECIPE_CACHE_DIR, the run fails before downloading.
-        # The selection record always goes to RECIPE_CACHE_DIR, so a standalone run exits 1 with
-        # KeyError: neither a result nor a ProcessorError.
+        # No selection record is written without RECIPE_CACHE_DIR, so a standalone run with
+        # download_dir downloads and exits 0.
         input_plist = {
             "product_packages": self.packages,
             "product_key": PRODUCT_KEY,
@@ -289,7 +312,10 @@ class ProductDownloaderTests(unittest.TestCase):
         completed = run_standalone(
             self, DOWNLOADER_PATH, [], stdin_data=plistlib.dumps(input_plist)
         )
-        self.assertIn(completed.returncode, (0, 10), completed.stderr)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        product_dir = self.cache_dir / "products" / PRODUCT_KEY
+        self.assertTrue((product_dir / "Main.pkg").is_file())
+        self.assertEqual(list(self.cache_dir.rglob("apple_software_update_selection.plist")), [])
 
 
 if __name__ == "__main__":

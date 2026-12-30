@@ -32,6 +32,23 @@
 	<array>
 		<dict>
 			<key>Processor</key>
+			<string>CodeSignatureVerifier</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>The whole package is checked before anything is copied out of it: the three binary checks below cover only those files, and the package also holds the git-core helpers and templates.</string>
+				<key>input_path</key>
+				<string>%pathname%</string>
+				<key>expected_authority_names</key>
+				<array>
+					<string>Software Update</string>
+					<string>Apple Software Update Certification Authority</string>
+					<string>Apple Root CA</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
 			<string>FlatPkgUnpacker</string>
 			<key>Arguments</key>
 			<dict>
@@ -298,6 +315,20 @@ exec /opt/apple-git/bin/git-upload-pack "$@"
 						</dict>
 					</array>
 				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>PathDeleter</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>The expanded component and its extracted payload were 354 MB and more for 27.3; the next run makes them again from the downloaded package.</string>
+				<key>path_list</key>
+				<array>
+					<string>%RECIPE_CACHE_DIR%/unpack</string>
+					<string>%RECIPE_CACHE_DIR%/payload</string>
+				</array>
 			</dict>
 		</dict>
 	</array>

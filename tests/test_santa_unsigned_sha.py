@@ -73,6 +73,14 @@ class SantaUnsignedShaTests(unittest.TestCase):
         self.assertEqual(rule_shas(result), [INSIDE_TOOL_SHA])
         self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
 
+    def test_symlink_out_of_disk_image_raises(self) -> None:
+        # A link in the image to a binary on the Mac running AutoPkg must not become a rule.
+        events = self.mount_events()
+        os.symlink(self.tool_one, self.mount_point / "bin" / "escape")
+        with self.assertRaisesRegex(ProcessorError, "resolves outside the mounted disk image"):
+            self.hash_paths([f"{self.dmg_path}/bin/escape"])
+        self.assertEqual(events, [("mount", self.dmg_path), ("unmount", self.dmg_path)])
+
     def test_local_path_then_disk_image(self) -> None:
         events = self.mount_events()
         result = self.hash_paths([str(self.tool_one), f"{self.dmg_path}/bin/inside"])

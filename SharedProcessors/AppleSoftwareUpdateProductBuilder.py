@@ -79,6 +79,9 @@ class AppleSoftwareUpdateProductBuilder(Processor):
     output_variables = {
         "pkg_path": {"description": "The built product."},
         "pkg_creator_summary_result": {"description": "Summary of the built product."},
+        "new_package_request": {
+            "description": "True when this run built the product, false when it already existed."
+        },
     }
 
     def main(self) -> None:
@@ -89,10 +92,14 @@ class AppleSoftwareUpdateProductBuilder(Processor):
         )
         if missing:
             raise ProcessorError(f"The .dist names packages not in {product_dir}: {missing}")
-        pkg_path = os.path.join(
-            self.env.get("pkgdir") or self.env["RECIPE_CACHE_DIR"], f"{self.env['pkgname']}.pkg"
-        )
+        pkg_dir = self.env.get("pkgdir") or self.env.get("RECIPE_CACHE_DIR")
+        if not pkg_dir:
+            raise ProcessorError("pkgdir or RECIPE_CACHE_DIR must be set.")
+        pkg_path = os.path.join(pkg_dir, f"{self.env['pkgname']}.pkg")
         self.env["pkg_path"] = pkg_path
+        # Installer reads new_package_request before download_changed, so a product built from
+        # packages downloaded on an earlier run is still installed.
+        self.env["new_package_request"] = False
         if os.path.isfile(pkg_path):
             self.output(f"{pkg_path} exists; not rebuilding.")
             return
@@ -119,6 +126,7 @@ class AppleSoftwareUpdateProductBuilder(Processor):
             if completed.returncode:
                 raise ProcessorError(f"productbuild failed: {completed.stderr.strip()}")
             os.replace(temporary, pkg_path)
+            self.env["new_package_request"] = True
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)

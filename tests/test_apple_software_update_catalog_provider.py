@@ -113,6 +113,23 @@ class CatalogProviderTests(unittest.TestCase):
         catalog_path.write_bytes(plistlib.dumps(catalog))
         return str(catalog_path)
 
+    def test_apple_silicon_from_major_limits_only_that_line(self) -> None:
+        # The macOS 27 installer's .dist has no hostArchitectures; its payload is arm64 only.
+        env = self.run_provider(
+            package_filename="InstallAssistant.pkg", apple_silicon_from_major="27"
+        )
+        self.assertEqual(
+            env["additional_pkginfo"],
+            {"minimum_os_version": "11.0", "supported_architectures": ["arm64"]},
+        )
+        env = self.run_provider(
+            package_filename="InstallAssistant.pkg",
+            apple_silicon_from_major="27",
+            major_version="26",
+        )
+        self.assertEqual(env["version"].split(".")[0], "26")
+        self.assertNotIn("supported_architectures", env["additional_pkginfo"])
+
     def test_installer_is_highest_version_not_newest_post(self) -> None:
         env = self.run_provider(package_filename="InstallAssistant.pkg")
         # Tahoe 26.7.4 and Sequoia 15.8.4 were posted minutes after 27.3 and still lose.
@@ -499,6 +516,21 @@ class CatalogProviderTests(unittest.TestCase):
             catalog_path=str(gzip_path), package_filename="InstallAssistant.pkg"
         )
         self.assertEqual(env["product_key"], "142-81311")
+
+    def test_without_recipe_cache_dir(self) -> None:
+        # Run standalone: catalog_url has nowhere to cache the catalog, and report_new_selection
+        # has no record to compare with, so the choice reads as new.
+        with self.assertRaisesRegex(ProcessorError, "catalog_url needs RECIPE_CACHE_DIR"):
+            self.run_provider(
+                package_filename="InstallAssistant.pkg",
+                catalog_path="",
+                catalog_url=CATALOG_URL,
+                RECIPE_CACHE_DIR="",
+            )
+        env = self.run_provider(
+            package_filename="InstallAssistant.pkg", report_new_selection=True, RECIPE_CACHE_DIR=""
+        )
+        self.assertIn("apple_software_update_catalog_provider_summary_result", env)
 
     def test_stops_with_processor_error(self) -> None:
         truncated_path = self.cache_dir / "truncated.sucatalog.gz"

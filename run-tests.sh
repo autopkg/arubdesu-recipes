@@ -44,13 +44,24 @@ export PYTHONPATH="${AUTOPKGLIB_DIR}"
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) start: Python ${VENV_VERSION}, autopkglib in ${AUTOPKGLIB_DIR}"
 rm -f .coverage .coverage.*
 if [ "$#" -gt 0 ]; then
+    # unittest on Python 3.11 exits 0 when a filter matches nothing, so the run is checked for it.
+    FILTERED_LOG="$(mktemp)" || exit 4
+    trap 'rm -f "${FILTERED_LOG}"' EXIT
     "${VENV_PYTHON}" -m coverage run -m unittest discover \
-        --start-directory tests --top-level-directory . "$@" || exit 4
+        --start-directory tests --top-level-directory . "$@" 2>&1 | tee "${FILTERED_LOG}"
+    PIPE_STATUSES=("${PIPESTATUS[@]}")
+    # tee failing to write the log would leave nothing for the 'Ran 0 tests' check below.
+    [ "${PIPE_STATUSES[1]}" -eq 0 ] || exit 4
+    [ "${PIPE_STATUSES[0]}" -eq 0 ] || exit 5
+    if grep -q '^Ran 0 tests' "${FILTERED_LOG}"; then
+        echo "No test matched: $*" >&2
+        exit 5
+    fi
 else
     # With no arguments, each test class runs in its own process, TEST_JOBS at a time, each
     # writing its own coverage file (.coveragerc sets parallel). A class's output is printed only
     # when it fails.
-    LOG_DIR="$(mktemp -d)"
+    LOG_DIR="$(mktemp -d)" || exit 4
     PROGRESS_PID=""
     trap '[ -z "${PROGRESS_PID}" ] || kill "${PROGRESS_PID}" 2>/dev/null; rm -rf "${LOG_DIR}"' EXIT
     TEST_JOBS="${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
@@ -69,7 +80,7 @@ if unittest.defaultTestLoader.errors:
     sys.exit("\n".join(unittest.defaultTestLoader.errors))
 # Every test class, by dotted name, found the way unittest discover finds tests.
 classes = {test.id().rsplit(".", 1)[0] for test in walk(suite)}
-print("\n".join(sorted(classes)))' >"${LOG_DIR}/classes" || exit 4
+print("\n".join(sorted(classes)))' >"${LOG_DIR}/classes" || exit 5
     export VENV_PYTHON LOG_DIR
     # xargs exits nonzero, and may stop starting classes, when a worker is killed or cannot start,
     # which leaves no "failed" line; the "Ran" check below then names every class that did not run.
@@ -118,15 +129,15 @@ print("\n".join(sorted(classes)))' >"${LOG_DIR}/classes" || exit 4
             echo "FAILED: ${failed_class}"
             cat "${LOG_DIR}/${failed_class}.log" 2>/dev/null || echo "(never started)"
         done
-        exit 4
+        exit 5
     fi
     if [ "${XARGS_STATUS}" -ne 0 ]; then
         echo "xargs exited ${XARGS_STATUS}, though every test class finished" >&2
-        exit 4
+        exit 5
     fi
 fi
 "${VENV_PYTHON}" -m coverage combine --quiet
 "${VENV_PYTHON}" -m coverage report
 COVERAGE_STATUS=$?
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) end"
-[ "${COVERAGE_STATUS}" -eq 0 ] || exit 5
+[ "${COVERAGE_STATUS}" -eq 0 ] || exit 6

@@ -3,13 +3,15 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Downloads the newest stable OpenVox agent for MAJOR_VERSION and ARCH and imports it into Munki, limited to ARCH Macs on macOS 13 or later. Import arm64 and x86_64 with one override each. See OpenVox/README.md.</string>
+	<string>Downloads the newest stable OpenVox agent for MAJOR_VERSION and ARCH and imports it into Munki, limited to ARCH Macs on MINIMUM_OS_VERSION or later (13.0, the ruby binary's minos in 8.34.0 and 9.5.0). Import arm64 and x86_64 with one override each. Give each major its own NAME, such as OpenVoxAgent8, or Munki upgrades every Mac that has the older major's item to the newest major. See OpenVox/README.md.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.munki.OpenVoxAgent</string>
 	<key>Input</key>
 	<dict>
 		<key>NAME</key>
 		<string>OpenVoxAgent</string>
+		<key>MINIMUM_OS_VERSION</key>
+		<string>13.0</string>
 		<key>MUNKI_REPO_SUBDIR</key>
 		<string>support/OpenVox</string>
 		<key>pkginfo</key>
@@ -25,7 +27,7 @@
 			<key>display_name</key>
 			<string>OpenVox Agent</string>
 			<key>minimum_os_version</key>
-			<string>13.0</string>
+			<string>%MINIMUM_OS_VERSION%</string>
 			<key>name</key>
 			<string>%NAME%</string>
 			<key>supported_architectures</key>
@@ -37,7 +39,7 @@
 		</dict>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.0.0</string>
+	<string>2.3</string>
 	<key>ParentRecipe</key>
 	<string>com.github.autopkg.arubdesu-recipes.download.OpenVoxAgent</string>
 	<key>Process</key>

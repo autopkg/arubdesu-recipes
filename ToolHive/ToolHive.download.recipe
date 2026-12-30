@@ -5,7 +5,7 @@
 	<key>Description</key>
 	<string>Downloads the latest darwin release of ToolHive (the thv CLI) from
 		stacklok/toolhive on GitHub, verifies it against the release's published
-		checksums manifest, then unpacks the thv binary.
+		checksums manifest, then unpacks the thv binary. Set arch to arm64 (default) for Apple silicon or amd64 for Intel.
 
 		The thv binary is ad-hoc/sigstore-signed (no Apple Developer ID), so
 		CodeSignatureVerifier cannot be used. CosignVerifier confirms via cosign
@@ -44,7 +44,7 @@
 			<key>Arguments</key>
 			<dict>
 				<key>filename</key>
-				<string>%NAME%-%version%.tar.gz</string>
+				<string>%NAME%-%arch%-%version%.tar.gz</string>
 			</dict>
 		</dict>
 		<dict>

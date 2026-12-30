@@ -17,8 +17,9 @@
 """See docstring for SantaUnsignedSha class"""
 
 import hashlib
+import os
 from pathlib import Path
-from stat import S_IXOTH
+from stat import S_IXGRP, S_IXOTH, S_IXUSR
 from typing import Dict, List
 
 # pyright: reportMissingImports=false
@@ -69,6 +70,10 @@ class SantaUnsignedSha(DmgMounter):
                         self.mount(dmg_path)
                         mounted.append(dmg_path)
                     binary = Path(self.mounts[dmg_path]) / dmg_source_path
+                    if not inside_mount(str(binary), self.mounts[dmg_path]):
+                        raise ProcessorError(
+                            f"{input_path} resolves outside the mounted disk image"
+                        )
                 sha = binary_sha(binary)
                 self.output(f"{input_path}: {sha}")
                 rules.append({"identifier": sha, "policy": "ALLOWLIST", "rule_type": "BINARY"})
@@ -78,11 +83,19 @@ class SantaUnsignedSha(DmgMounter):
         self.env["santa_rules"] = rules
 
 
+def inside_mount(path: str, mount_point: str) -> bool:
+    """Whether path, with symlinks resolved, is mount_point or under it. A disk image can hold
+    a symlink to a file on the Mac running AutoPkg, which would otherwise be read instead."""
+    real_path = os.path.realpath(path)
+    real_mount = os.path.realpath(mount_point)
+    return os.path.commonpath([real_mount, real_path]) == real_mount
+
+
 def binary_sha(binary: Path) -> str:
     """SHA-256 of an executable, non-empty file."""
     try:
         status = binary.stat()
-        if status.st_size == 0 or not status.st_mode & S_IXOTH:
+        if status.st_size == 0 or not status.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH):
             raise ProcessorError(f"{binary} is empty or not executable")
         with binary.open("rb") as binary_file:
             return hashlib.file_digest(binary_file, "sha256").hexdigest()

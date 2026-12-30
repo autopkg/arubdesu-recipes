@@ -205,6 +205,29 @@ class PreCommitPinAuditorTests(unittest.TestCase):
         self.assertEqual(result["precommit_stale_pins"], 3)
         self.assertEqual(result["precommit_lookup_errors"], 1)
 
+    def test_lookup_errors_count_repos_not_pins(self) -> None:
+        # Three configs pin one repo whose lookup fails, and another repo, pinned only by a frozen
+        # SHA, fails too: two repos, however many pins.
+        missing = (
+            "repos:\n  - repo: https://github.com/example-org/missing-hooks\n    rev: v1.0.0\n"
+        )
+        frozen = (
+            "repos:\n  - repo: https://github.com/example-org/missing-frozen\n"
+            f"    rev: {FROZEN_SHA}\n"
+        )
+        files = {
+            f"one/{CONFIG_NAME}": missing,
+            f"two/{CONFIG_NAME}": missing,
+            f"four/{CONFIG_NAME}": missing,
+            f"three/{CONFIG_NAME}": frozen,
+        }
+        root = make_tree(self, files)
+        result = self.audit(config_search_roots=str(root))
+        report = read_report(self.report_path)
+        self.assertEqual(report["totals"]["errors"], 2)
+        self.assertEqual(result["precommit_lookup_errors"], 2)
+        self.assertTrue(result["precommit_summary"].endswith("(2 repos, 2 lookup errors)"))
+
     def test_pin_details_recorded(self) -> None:
         route_fixture_upstreams(self.fake)
         root = make_tree(self, self.fixture_files)
@@ -218,6 +241,12 @@ class PreCommitPinAuditorTests(unittest.TestCase):
         current = pins[("service-a", "https://github.com/example-org/current-hooks")]
         self.assertEqual(current["hooks"], ["trailing-whitespace", "end-of-file-fixer"])
         self.assertEqual(current["lookup_source"], "releases")
+        # service-b's fifth entry is a string: named, while its other entries are still audited.
+        parse_errors = {
+            Path(config["path"]).parent.name: config["parse_error"] for config in report["configs"]
+        }
+        self.assertEqual(parse_errors["service-b"], "repos entry 4 is not a mapping")
+        self.assertIn(("service-b", "https://github.com/example-org/rebuild-hooks"), pins)
         local = pins[("service-a", "local")]
         self.assertEqual(
             (local["rev"], local["github_repo"], local["hooks"]), ("", "", ["unit-tests"])
@@ -396,6 +425,120 @@ class PreCommitPinAuditorTests(unittest.TestCase):
         pin = report["configs"][0]["pins"][0]
         self.assertEqual((pin["latest_tag"], pin["status"]), ("9.0.0b5", "stale"))
 
+    def test_release_beats_its_own_prerelease(self) -> None:
+        releases = [
+            {"tag_name": "v1.0.0-rc1", "prerelease": True},
+            {"tag_name": "v1.0.0", "prerelease": False},
+        ]
+        route_endpoint(self.fake, "releases", "rc-hooks", releases)
+        config_text = (
+            "repos:\n  - repo: https://github.com/example-org/rc-hooks\n    rev: 'v1.0.0'\n"
+        )
+        report = self.audit_one_config(config_text, include_prereleases="yes")
+        pin = report["configs"][0]["pins"][0]
+        self.assertEqual((pin["latest_tag"], pin["status"]), ("v1.0.0", "current"))
+
+    def test_rc10_beats_rc9(self) -> None:
+        releases = [
+            {"tag_name": "v2.0.0-rc.9", "prerelease": True},
+            {"tag_name": "v2.0.0-rc.10", "prerelease": True},
+        ]
+        route_endpoint(self.fake, "releases", "rc-order", releases)
+        config_text = (
+            "repos:\n  - repo: https://github.com/example-org/rc-order\n    rev: 'v2.0.0-rc.9'\n"
+        )
+        report = self.audit_one_config(config_text, include_prereleases="yes")
+        pin = report["configs"][0]["pins"][0]
+        self.assertEqual(pin["latest_tag"], "v2.0.0-rc.10")
+
+    def test_rc10_beats_rc2_when_prefixes_differ(self) -> None:
+        releases = [
+            {"tag_name": "v1.2.3-rc.2", "prerelease": True},
+            {"tag_name": "1.2.3-rc.10", "prerelease": True},
+        ]
+        route_endpoint(self.fake, "releases", "rc-prefix", releases)
+        config_text = (
+            "repos:\n  - repo: https://github.com/example-org/rc-prefix\n    rev: '1.2.3-rc.10'\n"
+        )
+        report = self.audit_one_config(config_text, include_prereleases="yes")
+        pin = report["configs"][0]["pins"][0]
+        self.assertEqual((pin["latest_tag"], pin["status"]), ("1.2.3-rc.10", "current"))
+
+    def test_github_flagged_prerelease_pin_is_stale(self) -> None:
+        # Gitleaks flagged v8.15.1-test3 as a prerelease; its spelling alone looks like a rebuild.
+        releases = [
+            {"tag_name": "v8.15.1", "prerelease": False},
+            {"tag_name": "v8.15.1-test3", "prerelease": True},
+        ]
+        route_endpoint(self.fake, "releases", "flagged-hooks", releases)
+        config_text = (
+            "repos:\n  - repo: https://github.com/example-org/flagged-hooks\n"
+            "    rev: v8.15.1-test3\n"
+        )
+        pin = self.audit_one_config(config_text)["configs"][0]["pins"][0]
+        self.assertEqual((pin["latest_tag"], pin["status"]), ("v8.15.1", "stale"))
+
+    def test_same_version_pins_ordered_by_suffix(self) -> None:
+        # (pinned rev, upstream's newest tag, status): the bare versions are equal in each.
+        cases = [
+            ("v0.11.0.1-2", "v0.11.0.1-1", "ahead"),
+            ("v0.11.0.1", "v0.11.0.1-1", "stale"),
+            ("v1.0.0-rc.10", "v1.0.0-rc.9", "ahead"),
+            ("v1.0.0", "v1.0.0-rc.1", "ahead"),
+            ("v1.0.0-rc.1", "v1.0.0", "stale"),
+            # highest_stable_tag ranks .post1 above the bare release, so the pin is behind it.
+            ("v1.0.0", "v1.0.0.post1", "stale"),
+            ("v1.0.0.post1", "v1.0.0", "ahead"),
+        ]
+        for index, (pinned, newest, expected) in enumerate(cases):
+            with self.subTest(pinned=pinned, newest=newest):
+                name = f"suffix-{index}"
+                releases = [{"tag_name": newest, "prerelease": "rc" in newest}]
+                route_endpoint(self.fake, "releases", name, releases)
+                config_text = (
+                    f"repos:\n  - repo: https://github.com/example-org/{name}\n"
+                    f"    rev: '{pinned}'\n"
+                )
+                report = self.audit_one_config(config_text, include_prereleases="yes")
+                pin = report["configs"][0]["pins"][0]
+                self.assertEqual((pin["latest_tag"], pin["status"]), (newest, expected))
+
+    def test_report_omits_url_credentials(self) -> None:
+        config_text = (
+            "repos:\n  - repo: https://ci-user:placeholder-token@git.example.com/team/hooks\n"
+            "    rev: v1.0.0\n"
+        )
+        report = self.audit_one_config(config_text)
+        pin = report["configs"][0]["pins"][0]
+        self.assertEqual(pin["repo"], "https://git.example.com/team/hooks")
+        self.assertNotIn("placeholder-token", self.report_path.read_text(encoding="utf-8"))
+
+    def test_github_url_with_credentials_is_still_looked_up(self) -> None:
+        route_endpoint(
+            self.fake, "releases", "cred-hooks", [{"tag_name": "v1.1.0", "prerelease": False}]
+        )
+        config_text = (
+            "repos:\n"
+            "  - repo: https://ci-user:placeholder-token@github.com/example-org/cred-hooks\n"
+            "    rev: v1.0.0\n"
+        )
+        pin = self.audit_one_config(config_text)["configs"][0]["pins"][0]
+        self.assertEqual((pin["github_repo"], pin["status"]), ("example-org/cred-hooks", "stale"))
+
+    def test_credential_stripping_keeps_authority_and_survives_bad_urls(self) -> None:
+        # urlsplit dropped IPv6 brackets when rebuilding the host, and raised on "[" unmatched.
+        cases = [
+            ("ssh://git@[2001:db8::1]:2222/team/hooks", "ssh://[2001:db8::1]:2222/team/hooks"),
+            ("https://user:p@ss@git.example.com/hooks", "https://git.example.com/hooks"),
+            ("https://[git.example.com/hooks", "https://[git.example.com/hooks"),
+            ("https://token@[git.example.com/hooks", "https://[git.example.com/hooks"),
+        ]
+        for repo_url, expected in cases:
+            with self.subTest(repo_url=repo_url):
+                config_text = f"repos:\n  - repo: '{repo_url}'\n    rev: v1.0.0\n"
+                report = self.audit_one_config(config_text)
+                self.assertEqual(report["configs"][0]["pins"][0]["repo"], expected)
+
     def test_repo_url_shapes(self) -> None:
         # (repo URL, owner/repo it resolves to, or "" for a host this cannot look up)
         cases = [
@@ -403,7 +546,10 @@ class PreCommitPinAuditorTests(unittest.TestCase):
             ("https://github.com/example-org/url-hooks.git", "example-org/url-hooks"),
             ("https://github.com/example-org/url-hooks/", "example-org/url-hooks"),
             ("http://www.github.com/example-org/url-hooks", "example-org/url-hooks"),
-            ("git@github.com:example-org/url-hooks", ""),
+            ("git@github.com:example-org/url-hooks.git", "example-org/url-hooks"),
+            ("ssh://git@github.com/example-org/url-hooks.git", "example-org/url-hooks"),
+            ("ssh://git@ssh.github.com:443/example-org/url-hooks.git", "example-org/url-hooks"),
+            ("git@gitlab.example.com:example-org/url-hooks", ""),
             ("https://github.com/example-org", ""),
             ("https://gitlab.example.com/example-org/url-hooks", ""),
         ]
@@ -473,6 +619,12 @@ class PreCommitPinAuditorTests(unittest.TestCase):
             f"broken-yaml/{CONFIG_NAME}": "repos: [unclosed\n",
             f"top-level-list/{CONFIG_NAME}": "- repo: local\n",
             f"no-repos/{CONFIG_NAME}": "default_stages: [pre-commit]\n",
+            f"repos-null/{CONFIG_NAME}": "repos:\n",
+            f"entry-scalar/{CONFIG_NAME}": "repos: [true]\n",
+            f"entry-no-repo/{CONFIG_NAME}": "repos:\n  - hooks: []\n",
+            f"repos-scalar/{CONFIG_NAME}": "repos: 1\n",
+            f"repos-mapping/{CONFIG_NAME}": "repos: {}\n",
+            f"hooks-scalar/{CONFIG_NAME}": "repos:\n  - repo: local\n    hooks: 1\n",
             f"unreadable/{CONFIG_NAME}": good_config,
             f"good/{CONFIG_NAME}": good_config,
         }
@@ -487,11 +639,17 @@ class PreCommitPinAuditorTests(unittest.TestCase):
         }
         self.assertTrue(parse_errors["broken-yaml"])
         self.assertEqual(parse_errors["top-level-list"], "top level is not a mapping")
-        self.assertEqual(parse_errors["no-repos"], "")
+        self.assertEqual(parse_errors["no-repos"], "repos is missing")
+        self.assertEqual(parse_errors["repos-null"], "repos is not a list")
+        self.assertEqual(parse_errors["entry-scalar"], "repos entry 0 is not a mapping")
+        self.assertEqual(parse_errors["entry-no-repo"], "repos entry 0 has no repo")
+        self.assertEqual(parse_errors["repos-scalar"], "repos is not a list")
+        self.assertEqual(parse_errors["repos-mapping"], "repos is not a list")
+        self.assertEqual(parse_errors["hooks-scalar"], "")
         self.assertIn("Permission denied", parse_errors["unreadable"])
         self.assertEqual(parse_errors["good"], "")
-        self.assertEqual(result["precommit_configs_scanned"], 5)
-        self.assertEqual(result["precommit_pins_total"], 1)
+        self.assertEqual(result["precommit_configs_scanned"], 11)
+        self.assertEqual(result["precommit_pins_total"], 2)
 
     def test_explicit_config_paths(self) -> None:
         route_releases(self.fake, "good-hooks", "v1.0.0")
@@ -563,12 +721,24 @@ class PreCommitPinAuditorTests(unittest.TestCase):
 
     def test_bad_counts_raise(self) -> None:
         root = make_tree(self, {CONFIG_NAME: "repos: []\n"})
-        with self.assertRaisesRegex(ProcessorError, "max_depth must be a whole number, got 'two'"):
-            self.audit(config_search_roots=str(root), max_depth="two")
-        with self.assertRaisesRegex(
-            ProcessorError, "releases_per_page must be a whole number, got 'many'"
-        ):
-            self.audit(config_search_roots=str(root), releases_per_page="many")
+        # (input, values it refuses, message start); 0 is a valid max_depth, the root only.
+        cases = [
+            (
+                "max_depth",
+                ("two", 3.5, True, "-5"),
+                "max_depth must be a whole number of 0 or more",
+            ),
+            (
+                "releases_per_page",
+                ("many", 3.5, True, 0, "-5"),
+                "releases_per_page must be a whole number of 1 or more",
+            ),
+        ]
+        for name, bad_values, message in cases:
+            for bad_value in bad_values:
+                with self.subTest(name=name, bad_value=bad_value):
+                    with self.assertRaisesRegex(ProcessorError, message):
+                        self.audit(config_search_roots=str(root), **{name: bad_value})
 
     def test_releases_per_page_reaches_the_api(self) -> None:
         payload = [{"tag_name": "v1.0.0"}]

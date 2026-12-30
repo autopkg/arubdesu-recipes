@@ -3,11 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Downloads the latest ToolHive CLI and imports it into Munki.</string>
+	<string>Downloads the latest ToolHive CLI and imports it into Munki. MINIMUM_OS_VERSION is the binary's minos from its LC_BUILD_VERSION, 13.0 for both architectures as of 2026-12-30; raise it when a release needs a newer macOS.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.munki.toolhive</string>
 	<key>Input</key>
 	<dict>
+		<key>MINIMUM_OS_VERSION</key>
+		<string>13.0</string>
 		<key>MUNKI_REPO_SUBDIR</key>
 		<string></string>
 		<key>NAME</key>
@@ -18,6 +20,8 @@
 			<array>
 				<string>testing</string>
 			</array>
+			<key>minimum_os_version</key>
+			<string>%MINIMUM_OS_VERSION%</string>
 			<key>category</key>
 			<string>Development</string>
 			<key>description</key>
@@ -35,11 +39,40 @@ Installs the thv binary to /usr/local/bin (on PATH). ToolHive needs a running co
 		</dict>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>1.0.0</string>
+	<string>2.7.6</string>
 	<key>ParentRecipe</key>
 	<string>com.github.autopkg.arubdesu-recipes.toolhive.pkg</string>
 	<key>Process</key>
 	<array>
+		<dict>
+			<key>Processor</key>
+			<string>FindAndReplace</string>
+			<key>Arguments</key>
+			<dict>
+				<key>input_string</key>
+				<string>%arch%</string>
+				<key>find</key>
+				<string>amd64</string>
+				<key>replace</key>
+				<string>x86_64</string>
+				<key>result_output_var_name</key>
+				<string>munki_architecture</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
+			<string>MunkiPkginfoMerger</string>
+			<key>Arguments</key>
+			<dict>
+				<key>additional_pkginfo</key>
+				<dict>
+					<key>supported_architectures</key>
+					<array>
+						<string>%munki_architecture%</string>
+					</array>
+				</dict>
+			</dict>
+		</dict>
 		<dict>
 			<key>Arguments</key>
 			<dict>

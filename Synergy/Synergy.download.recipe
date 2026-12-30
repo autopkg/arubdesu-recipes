@@ -6,8 +6,8 @@
 	<string>Downloads the current stable version of Synergy.
 
 Valid values for ARCH include:
-- "x64" (default, Intel)
-- "arm64" (Apple Silicon)
+- "arm64" (default, Apple silicon)
+- "x64" (Intel)
 </string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.download.synergy</string>
@@ -16,7 +16,7 @@ Valid values for ARCH include:
 		<key>NAME</key>
 		<string>Synergy</string>
 		<key>ARCH</key>
-		<string>x64</string>
+		<string>arm64</string>
 	</dict>
 	<key>MinimumVersion</key>
 	<string>1.1</string>

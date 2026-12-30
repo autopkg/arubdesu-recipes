@@ -22,7 +22,7 @@
 		<key>DOWNLOAD_EXECUTABLES_ONLY</key>
 		<false/>
 		<key>Comment</key>
-		<string>CLT_ARCH is only for AppleGit: set it by hand to what lipo -archs reports for git in the current Command Line Tools, arm64 for 27.0. AppleCLTools.munki takes its architectures and macOS range from the product's .dist. DOWNLOAD_EXECUTABLES_ONLY downloads the executables package the provider matched (CLTools_Executables.pkg, or CLTools_Executables_Universal.pkg for 26) and skips the other components; AppleGit sets it, and AppleCLTools.pkg, which builds the whole product, must not.</string>
+		<string>CLT_ARCH is only for AppleGit: set it by hand to what lipo -archs reports for git in the current Command Line Tools, arm64 for 27.0. It must be one word: when lipo -archs lists two, set universal and give the AppleGit.munki override two supported_architectures entries, x86_64 and arm64 (Apple/README.md, AppleGit). AppleCLTools.munki takes its architectures and macOS range from the product's .dist. DOWNLOAD_EXECUTABLES_ONLY downloads the executables package the provider matched (CLTools_Executables.pkg, or CLTools_Executables_Universal.pkg for 26) and skips the other components; AppleGit sets it, and AppleCLTools.pkg, which builds the whole product, must not.</string>
 		<key>CATALOG_URL</key>
 		<string>https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz</string>
 	</dict>

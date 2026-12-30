@@ -4,7 +4,7 @@
 <dict>
 	<key>Description</key>
 	<string>Downloads the latest version of JetBrains Toolbox.
-ARCH can be one of 'mac' or 'macM1'
+ARCH is 'macM1' for Apple silicon (default) or 'mac' for Intel
 	</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.download.JetBrainsToolbox</string>
@@ -13,7 +13,7 @@ ARCH can be one of 'mac' or 'macM1'
 		<key>NAME</key>
 		<string>JetBrainsToolbox</string>
 		<key>ARCH</key>
-		<string>mac</string>
+		<string>macM1</string>
 	</dict>
 	<key>MinimumVersion</key>
 	<string>1.0.0</string>

@@ -55,10 +55,10 @@ class Rsync(Processor):
     __doc__ = description
 
     def main(self) -> None:
-        rsync_location = self.env.get("rsync_path", "/usr/bin/rsync")
-        rsync_args = self.env.get("rsync_arguments", [])
-        if isinstance(rsync_args, str):
-            raise ProcessorError("rsync_args must be a list!")
+        rsync_location = self.env.get("rsync_path") or "/usr/bin/rsync"
+        rsync_args = self.env.get("rsync_arguments") or []
+        if not isinstance(rsync_args, list):
+            raise ProcessorError("rsync_arguments must be a list, got {!r}".format(rsync_args))
         cmd = [rsync_location]
         if rsync_args:
             cmd.extend(rsync_args)

@@ -20,33 +20,22 @@
 	<key>Process</key>
 	<array>
 		<dict>
-			<key>Arguments</key>
-			<dict>
-				<key>dmg_path</key>
-				<string>%RECIPE_CACHE_DIR%/%NAME%.dmg</string>
-				<key>dmg_root</key>
-				<string>%RECIPE_CACHE_DIR%/%NAME%/Applications</string>
-			</dict>
 			<key>Processor</key>
-			<string>DmgCreator</string>
-		</dict>
-		<dict>
+			<string>InstallFromDMG</string>
 			<key>Arguments</key>
 			<dict>
 				<key>dmg_path</key>
-				<string>%dmg_path%</string>
+				<string>%pathname%</string>
 				<key>items_to_copy</key>
 				<array>
 					<dict>
-						<key>destination_path</key>
-						<string>/Applications</string>
 						<key>source_item</key>
 						<string>WWDC.app</string>
+						<key>destination_path</key>
+						<string>/Applications</string>
 					</dict>
 				</array>
 			</dict>
-			<key>Processor</key>
-			<string>InstallFromDMG</string>
 		</dict>
 	</array>
 </dict>

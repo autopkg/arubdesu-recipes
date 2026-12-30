@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Downloads latest darwin version of aws-vault.</string>
+	<string>Deprecated: 99designs/aws-vault stopped releasing at 7.2.0 (2023-03-26), and its active fork, ByteNess/aws-vault, ships unsigned macOS binaries. Downloads 7.2.0 for arch, arm64 (default) or amd64.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.aws-vault.download</string>
 	<key>Input</key>
@@ -16,9 +16,18 @@
 		<string>set to amd64 for intel</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>0.5.0</string>
+	<string>1.1</string>
 	<key>Process</key>
 	<array>
+		<dict>
+			<key>Processor</key>
+			<string>DeprecationWarning</string>
+			<key>Arguments</key>
+			<dict>
+				<key>warning_message</key>
+				<string>99designs/aws-vault has not released since 7.2.0 (2023-03-26); its README points to the active fork, https://github.com/ByteNess/aws-vault, which Homebrew's aws-vault formula builds from source. The fork's macOS release binaries are not Developer ID signed or notarized, so this recipe cannot verify them the way it verified 99designs' builds. This recipe is deprecated and will be removed in the future.</string>
+			</dict>
+		</dict>
 		<dict>
 			<key>Processor</key>
 			<string>GitHubReleasesInfoProvider</string>
@@ -36,7 +45,7 @@
 			<key>Arguments</key>
 			<dict>
 				<key>filename</key>
-				<string>%NAME%-%version%.dmg</string>
+				<string>%NAME%-%arch%-%version%.dmg</string>
 			</dict>
 		</dict>
 		<dict>
@@ -49,7 +58,7 @@
 			<key>Arguments</key>
 			<dict>
 				<key>input_path</key>
-				<string>%pathname%/%NAME%</string>
+				<string>%pathname%/aws-vault</string>
 				<key>requirement</key>
 				<string>identifier "aws-vault" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = NRM9HVJ62Z</string>
 			</dict>

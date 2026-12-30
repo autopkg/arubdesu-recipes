@@ -79,8 +79,9 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
 
     Each package's size, and the SHA-1 of its xar table of contents, must match the catalog's
     Size and Digest. A package already present with
-    the right size and digest is not downloaded again; files the product no longer lists, and
-    folders of other products under download_dir, are removed. The download recipes run it
+    the right size and digest is not downloaded again. In the default folder, files the product
+    no longer lists and folders of other products are removed; a download_dir given as input is
+    never pruned. The download recipes run it
     after EndOfCheckPhase, so a --check downloads no packages.
 
     It sets pathname to the package named package_filename, so a recipe that uses one component
@@ -126,7 +127,8 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
             "required": False,
             "description": (
                 "Folder holding one subfolder per product. Defaults to "
-                "%RECIPE_CACHE_DIR%/downloads/products."
+                "%RECIPE_CACHE_DIR%/downloads/products, where earlier products' folders are "
+                "deleted; a folder given here is never pruned."
             ),
         },
     }
@@ -138,24 +140,33 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
     }
 
     def main(self) -> None:
-        download_dir = self.env.get("download_dir") or os.path.join(
-            self.env["RECIPE_CACHE_DIR"], "downloads", "products"
-        )
+        cache_dir = self.env.get("RECIPE_CACHE_DIR")
+        download_dir = self.env.get("download_dir")
+        # Only the default folder belongs to this processor, so only its other products go.
+        prune = not download_dir
+        if not download_dir:
+            if not cache_dir:
+                raise ProcessorError("download_dir or RECIPE_CACHE_DIR must be set.")
+            download_dir = os.path.join(cache_dir, "downloads", "products")
         product_dir = os.path.join(download_dir, self.env["product_key"])
         os.makedirs(product_dir, exist_ok=True)
-        record_path = os.path.join(self.env["RECIPE_CACHE_DIR"], SELECTION_RECORD_FILENAME)
-        for name in os.listdir(download_dir):
+        record_path = os.path.join(cache_dir, SELECTION_RECORD_FILENAME) if cache_dir else ""
+        for name in os.listdir(download_dir) if prune else []:
             other = os.path.join(download_dir, name)
             if name != self.env["product_key"] and os.path.isdir(other):
                 # The record goes with the earlier product, so a failed download leaves no record
                 # of a product that is no longer on disk, and a check reports it if it returns.
-                if os.path.exists(record_path):
+                if record_path and os.path.exists(record_path):
                     os.unlink(record_path)
                 self.output(f"Removing {other}, an earlier product")
                 shutil.rmtree(other)
         packages: List[Dict[str, Any]] = self.env["product_packages"]
         if not packages:
             raise ProcessorError("product_packages is empty.")
+        # Checked before any download: a file of that name already in a given download_dir
+        # was not verified against this catalog and must not become pathname.
+        if self.env["package_filename"] not in {package["filename"] for package in packages}:
+            raise ProcessorError(f"The product has no {self.env['package_filename']}.")
         if truthy(self.env.get("only_package_filename")):
             # A list comprehension keeping the one package the recipe goes on to use.
             packages = [
@@ -163,8 +174,6 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
                 for package in packages
                 if package["filename"] == self.env["package_filename"]
             ]
-            if not packages:
-                raise ProcessorError(f"The product has no {self.env['package_filename']}.")
         downloaded = 0
         for package in packages:
             path = os.path.join(product_dir, package["filename"])
@@ -178,7 +187,8 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
                 )
             downloaded += 1
         wanted = {package["filename"] for package in packages} | {DIST_FILENAME}
-        for name in os.listdir(product_dir):
+        # Like the sibling folders above, files in a download_dir the caller gave are theirs.
+        for name in os.listdir(product_dir) if prune else []:
             if name not in wanted:
                 os.unlink(os.path.join(product_dir, name))
         dist_path = os.path.join(product_dir, DIST_FILENAME)
@@ -186,11 +196,12 @@ class AppleSoftwareUpdateProductDownloader(URLGetter):
         pathname = os.path.join(product_dir, self.env["package_filename"])
         if not os.path.isfile(pathname):
             raise ProcessorError(f"The product has no {self.env['package_filename']}.")
-        # Written aside and renamed, so an interrupted run never leaves a truncated record.
-        selection = {"product_key": self.env["product_key"], "version": self.env["version"]}
-        with open(f"{record_path}.download", "wb") as record:
-            plistlib.dump(selection, record)
-        os.replace(f"{record_path}.download", record_path)
+        if record_path:
+            # Written aside and renamed, so an interrupted run never leaves a truncated record.
+            selection = {"product_key": self.env["product_key"], "version": self.env["version"]}
+            with open(f"{record_path}.download", "wb") as record:
+                plistlib.dump(selection, record)
+            os.replace(f"{record_path}.download", record_path)
         self.env["product_dir"] = product_dir
         self.env["product_dist_path"] = dist_path
         self.env["pathname"] = pathname

@@ -33,6 +33,8 @@
 				<string>InstallAssistant.pkg</string>
 				<key>major_version</key>
 				<string>%MAJOR_VERSION%</string>
+				<key>apple_silicon_from_major</key>
+				<string>27</string>
 			</dict>
 		</dict>
 		<dict>

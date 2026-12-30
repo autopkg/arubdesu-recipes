@@ -8,7 +8,7 @@
 OS_VERSION can be overridden for the specific package, or left to the current
 latest OS available
 
-Set ARCH to "x86_64" for Intel or "arm64" for Apple Silicon.
+ARCH is "arm64" for Apple silicon (default) or "x86_64" for Intel.
 </string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.download.PuppetEnterpriseAgent</string>
@@ -21,7 +21,7 @@ Set ARCH to "x86_64" for Intel or "arm64" for Apple Silicon.
 		<key>PUPPET_VERSION</key>
 		<string>8</string>
 		<key>ARCH</key>
-		<string>x86_64</string>
+		<string>arm64</string>
 	</dict>
 	<key>MinimumVersion</key>
 	<string>1.1</string>

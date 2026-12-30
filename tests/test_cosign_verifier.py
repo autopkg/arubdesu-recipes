@@ -113,6 +113,13 @@ class CosignVerifierTests(unittest.TestCase):
         self.assertNotIn("--certificate-identity", argv)
         self.assertEqual(argv[-2:], ["--offline", str(self.artifact)])
 
+    def test_extra_args_string_is_refused_and_none_adds_nothing(self) -> None:
+        # autopkg run -k extra_cosign_args=--offline passes a string, not an array.
+        with self.assertRaisesRegex(ProcessorError, "extra_cosign_args must be an array"):
+            self.verify(bundle_path=str(self.bundle), extra_cosign_args="--offline")
+        self.verify(bundle_path=str(self.bundle), extra_cosign_args=None)
+        self.assertEqual(stub_invocations(self.cosign)[-1][-1], str(self.artifact))
+
     def test_fetches_bundle_from_bundle_url(self) -> None:
         bundle_url = f"{ARTIFACT_URL}.sigstore.json"
         add_route(self.fake, bundle_url, BUNDLE_FIXTURE)
@@ -171,6 +178,13 @@ class CosignVerifierTests(unittest.TestCase):
                 expected = f"cosign verification failed for .*{ASSET_NAME} \\(exit {exit_code}\\): "
                 with self.assertRaisesRegex(ProcessorError, expected + expected_tail):
                     self.verify(cosign_path=failing.path, bundle_path=str(self.bundle))
+
+    def test_cosign_that_cannot_run_is_a_processor_error(self) -> None:
+        not_executable = self.work_dir / "cosign-not-executable"
+        not_executable.write_text("#!/bin/sh\n", encoding="utf-8")
+        not_executable.chmod(0o644)
+        with self.assertRaisesRegex(ProcessorError, "Running .*cosign-not-executable failed: "):
+            self.verify(bundle_path=str(self.bundle), cosign_path=str(not_executable))
 
     def test_input_errors(self) -> None:
         missing_artifact = str(self.work_dir / "absent.tar.gz")
@@ -241,6 +255,7 @@ class CosignVerifierTests(unittest.TestCase):
                 {"asset_filename": "example-tool_1.2.3_binary-mode.tar.gz"},
             ),
             ("SHA512", {"checksums_url": sha512_url, "algorithm": "SHA512"}),
+            ("empty algorithm means the default", {"algorithm": ""}),
         ]
         for case, inputs in cases:
             with self.subTest(case):
@@ -256,6 +271,8 @@ class CosignVerifierTests(unittest.TestCase):
             ("not listed", {"asset_filename": "example-tool_9.9.9.zip"}, "No checksum line for"),
             ("no manifest", {"checksums_url": ""}, "no checksum fallback configured"),
             ("no asset name", {"asset_filename": ""}, "no checksum fallback configured"),
+            ("unknown algorithm", {"algorithm": "sha999"}, "Unsupported checksum algorithm"),
+            ("variable-length algorithm", {"algorithm": "shake_128"}, "no fixed digest size"),
             ("unfetchable manifest", {"checksums_url": f"{RELEASE_URL}/x.txt"}, "No checksum line"),
         ]
         for case, inputs, expected in cases:

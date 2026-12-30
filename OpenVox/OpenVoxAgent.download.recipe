@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Downloads the newest stable OpenVox agent disk image for MAJOR_VERSION (9 or 8) and ARCH (arm64 or x86_64) from downloads.voxpupuli.org, and checks the signature of the package inside. OpenVox is the community fork of Puppet; the version comes from OpenVoxProject/openvox's GitHub releases. See OpenVox/README.md.</string>
+	<string>Downloads the newest stable OpenVox agent disk image for MAJOR_VERSION (9 by default; 8, or any later major Vox Pupuli publishes under downloads.voxpupuli.org/mac/openvox&lt;major&gt;/) and ARCH (arm64 or x86_64) from downloads.voxpupuli.org, and checks the signature of the package inside. OpenVox is the community fork of Puppet; the version comes from OpenVoxProject/openvox's GitHub releases. See OpenVox/README.md.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.download.OpenVoxAgent</string>
 	<key>Input</key>
@@ -16,7 +16,7 @@
 		<string>arm64</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.0.0</string>
+	<string>2.3</string>
 	<key>Process</key>
 	<array>
 		<dict>

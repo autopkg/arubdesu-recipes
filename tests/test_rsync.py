@@ -123,9 +123,16 @@ class RsyncTests(unittest.TestCase):
         self.assertEqual(copied_text, "share/man/man1/git.1\n")
 
     def test_string_arguments_rejected(self) -> None:
-        with self.assertRaisesRegex(ProcessorError, "rsync_args must be a list!"):
-            self.copy(rsync_arguments="-a")
+        for bad_arguments in ("-a", {"-a": True}):
+            with self.subTest(bad_arguments=bad_arguments):
+                with self.assertRaisesRegex(ProcessorError, "rsync_arguments must be a list"):
+                    self.copy(rsync_arguments=bad_arguments)
         self.assertFalse(self.destination.exists())
+
+    def test_empty_rsync_path_uses_the_default(self) -> None:
+        # An override with an empty rsync_path should not try to run "".
+        self.copy(rsync_path="", rsync_arguments=["-a"])
+        self.assertIn("bin/git", self.copied_paths())
 
     def test_nonzero_exit_raises_with_stderr(self) -> None:
         missing = self.source / "absent"

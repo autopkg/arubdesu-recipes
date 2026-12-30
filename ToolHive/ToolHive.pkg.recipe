@@ -30,9 +30,9 @@
 					<key>usr</key>
 					<string>0755</string>
 					<key>usr/local</key>
-					<string>0775</string>
+					<string>0755</string>
 					<key>usr/local/bin</key>
-					<string>0775</string>
+					<string>0755</string>
 				</dict>
 			</dict>
 		</dict>
@@ -55,7 +55,7 @@
 				<key>pkg_request</key>
 				<dict>
 					<key>pkgname</key>
-					<string>%NAME%-%version%</string>
+					<string>%NAME%-%arch%-%version%</string>
 					<key>id</key>
 					<string>com.stacklok.toolhive</string>
 					<key>chown</key>
@@ -66,7 +66,7 @@
 							<key>user</key>
 							<string>root</string>
 							<key>group</key>
-							<string>admin</string>
+							<string>wheel</string>
 							<key>mode</key>
 							<string>0755</string>
 						</dict>

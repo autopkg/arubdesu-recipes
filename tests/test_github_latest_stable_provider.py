@@ -282,6 +282,14 @@ class GitHubLatestStableProviderTests(unittest.TestCase):
         self.assertEqual(result["tag"], "v1.0.0")
         self.assertEqual(urls, [releases_url])
 
+    def test_bad_per_page_is_a_processor_error(self) -> None:
+        with self.assertRaisesRegex(ProcessorError, "releases_per_page must be a whole number"):
+            self.resolve(releases_per_page="abc")
+        for not_whole in (3.5, True, False, 0, "0", -5):
+            with self.subTest(releases_per_page=not_whole):
+                with self.assertRaisesRegex(ProcessorError, "must be a whole number"):
+                    self.resolve(releases_per_page=not_whole)
+
     def test_tied_versions_warn_and_take_highest_tag(self) -> None:
         route_json(self.fake, RELEASES_URL, [])
         route_tags(self.fake, "v0.11.0.1-1", "v0.11.0.1")
@@ -294,6 +302,32 @@ class GitHubLatestStableProviderTests(unittest.TestCase):
         )
         self.assertEqual(result["tag"], "v0.11.0.1-1")
         self.assertIn(warning, printed_text)
+
+    def test_release_beats_its_own_prerelease(self) -> None:
+        # Both tags carry version 1.0.0; the -rc1 tag sorts higher as a string.
+        route_json(self.fake, RELEASES_URL, [release("v1.0.0"), release("v1.0.0-rc1", True)])
+        result = self.resolve(include_prereleases="true")
+        self.assertEqual(result["tag"], "v1.0.0")
+
+    def test_rc10_beats_rc9(self) -> None:
+        releases = [release("v2.0.0-rc.9", True), release("v2.0.0-rc.10", True)]
+        route_json(self.fake, RELEASES_URL, releases)
+        result = self.resolve(include_prereleases="true")
+        self.assertEqual(result["tag"], "v2.0.0-rc.10")
+
+    def test_rc10_beats_rc2_when_prefixes_differ(self) -> None:
+        # Whole tags would rank "v..." above "1..."; only the suffixes may decide.
+        releases = [release("v1.2.3-rc.2", True), release("1.2.3-rc.10", True)]
+        route_json(self.fake, RELEASES_URL, releases)
+        result = self.resolve(include_prereleases="true")
+        self.assertEqual(result["tag"], "1.2.3-rc.10")
+
+    def test_suffix_decides_between_equal_versions(self) -> None:
+        # 1.0 and 1.0.0 compare equal; whole-tag comparison would put "-" above the extra 0.
+        releases = [release("v1.0.0-rc.10", True), release("v1.0-rc.9", True)]
+        route_json(self.fake, RELEASES_URL, releases)
+        result = self.resolve(include_prereleases="true")
+        self.assertEqual(result["tag"], "v1.0.0-rc.10")
 
     def test_missing_github_repo_raises(self) -> None:
         with self.assertRaisesRegex(

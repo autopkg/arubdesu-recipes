@@ -23,11 +23,11 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 from typing import Any, Dict, List, Tuple
 
 # pyright: reportMissingImports=false
 from autopkglib import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
-    APLooseVersion,
     ProcessorError,
 )
 from autopkglib.URLGetter import (  # ty: ignore[import-not-found]  # pylint: disable=import-error
@@ -55,13 +55,33 @@ PRUNED_DIRECTORY_NAMES = frozenset(
         "dist",
     )
 )
-# The lock file is machine-generated with a fixed shape, so these two patterns read it
-# without an HCL parser: a provider block, then the version line inside that block's body.
+# The lock file is machine-generated with a fixed shape, so these three patterns read it
+# without an HCL parser: a provider block, then the version and constraints lines in its body.
 PROVIDER_BLOCK = re.compile(r'provider\s+"(?P<source>[^"]+)"\s*\{(?P<body>.*?)\n\}', re.S)
 VERSION_LINE = re.compile(r'^\s*version\s*=\s*"([^"]+)"', re.M)
 CONSTRAINTS_LINE = re.compile(r'^\s*constraints\s*=\s*"([^"]+)"', re.M)
+# A Terraform version: numeric segments, an optional -prerelease, an optional +build.
+VERSION_TEXT = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+# One term of a constraints string, e.g. ">= 5.0" or "~> 5.0.1"; no operator means =.
+CONSTRAINT_TERM = re.compile(r"^(~>|>=|<=|!=|=|>|<)?\s*(\S+)$")
+# Operator -> test on compare_segments(version, bound); ~> is handled on its own.
+CONSTRAINT_CHECKS = {
+    "=": lambda order: order == 0,
+    "!=": lambda order: order != 0,
+    ">": lambda order: order > 0,
+    ">=": lambda order: order >= 0,
+    "<": lambda order: order < 0,
+    "<=": lambda order: order <= 0,
+}
 PUBLIC_REGISTRY_HOST = "registry.terraform.io"
-VERSIONS_ENDPOINT = "https://{host}/v1/providers/{namespace}/{name}"
+# Remote service discovery: a registry names its provider API's base under "providers.v1" here,
+# /v1/providers/ on registry.terraform.io and registry.opentofu.org, /api/registry/v1/providers/
+# on Terraform Enterprise and HCP Terraform. `terraform init` reads it the same way.
+DISCOVERY_URL = "https://{host}/.well-known/terraform.json"
+# The Provider Registry Protocol's version list under that base, which `terraform init` and
+# `tofu init` read. registry.terraform.io also answers <base><namespace>/<name> for its website,
+# but registry.opentofu.org and private registries serve only /versions.
+VERSIONS_PATH = "{namespace}/{name}/versions"
 DEFAULT_SEARCH_ROOTS = ("~/Documents",)
 DEFAULT_MAX_DEPTH = 3
 TRUE_STRINGS = ("true", "yes", "1", "on")
@@ -141,6 +161,87 @@ def major_line_prefix(pinned: str) -> str:
     return parts[0] + "."
 
 
+def version_parts(version: str) -> Tuple[List[int], str]:
+    """The numeric segments and the prerelease label of a version; ValueError when unreadable."""
+    match = VERSION_TEXT.match(version.strip())
+    if not match:
+        raise ValueError("{!r} is not a version".format(version))
+    return [int(segment) for segment in match.group(1).split(".")], match.group(2) or ""
+
+
+def compare_segments(left: List[int], right: List[int]) -> int:
+    """-1, 0 or 1, with missing trailing segments read as 0, as Terraform reads 5.0 as 5.0.0."""
+    width = max(len(left), len(right))
+    padded_left = left + [0] * (width - len(left))
+    padded_right = right + [0] * (width - len(right))
+    return (padded_left > padded_right) - (padded_left < padded_right)
+
+
+def version_key(version: str) -> Tuple[Any, ...]:
+    """A sort key in SemVer order: 5.0 equals 5.0.0, and 1.0.0-beta1 sorts before 1.0.0, which
+    APLooseVersion gets backward. An unreadable version sorts lowest."""
+    try:
+        segments, prerelease = version_parts(version)
+    except ValueError:
+        return ((), -1, version)
+    while len(segments) > 1 and segments[-1] == 0:
+        segments = segments[:-1]
+    if not prerelease:
+        return (tuple(segments), 1, "")
+    # SemVer and Terraform compare dot-separated prerelease identifiers: numbers numerically,
+    # below any text, and text lexically, so beta2 sorts after beta10 and beta.10 after beta.2.
+    identifiers = tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part) for part in prerelease.split(".")
+    )
+    return (tuple(segments), 0, identifiers)
+
+
+def constraint_allows(version: str, constraints: str) -> bool:
+    """Whether a lock's `constraints` string permits version, by Terraform's rules.
+
+    Terms are comma-separated and all must hold; an empty string permits everything. A bare
+    version means `=`. `~>` lets only its right-most segment grow: `~> 5.0` allows 5.x from 5.0,
+    `~> 5.0.1` allows 5.0.x from 5.0.1. A prerelease version matches only a `=` term naming it
+    exactly. Raises ValueError for a term it cannot read; a version it cannot read is not
+    permitted."""
+    terms: List[Tuple[str, str]] = []
+    # A list comprehension of the non-empty, stripped comma-separated terms.
+    for term in [part.strip() for part in constraints.split(",") if part.strip()]:
+        match = CONSTRAINT_TERM.match(term)
+        if not match or not VERSION_TEXT.match(match.group(2)):
+            raise ValueError("cannot read constraint term {!r}".format(term))
+        terms.append((match.group(1) or "=", match.group(2)))
+    if not terms:
+        return True
+    try:
+        candidate, prerelease = version_parts(version)
+    except ValueError:
+        return False
+    for operator, bound_text in terms:
+        bound, bound_prerelease = version_parts(bound_text)
+        if prerelease:
+            # Prereleases sit outside every range; only an exact = pin reaches one.
+            if operator != "=" or version.strip() != bound_text:
+                return False
+            continue
+        order = compare_segments(candidate, bound)
+        if order == 0 and bound_prerelease:
+            # A release sorts after its own prereleases, so != 5.1.0-beta1 still permits 5.1.0.
+            order = 1
+        if operator == "~>":
+            # The segments before the last given one are fixed; the last may only grow. Terraform
+            # reads `~> 5` as `~> 5.0`, and a missing candidate segment as 0.
+            pessimistic = bound if len(bound) > 1 else bound + [0]
+            fixed = len(pessimistic) - 1
+            padded = candidate + [0] * max(0, fixed - len(candidate))
+            if order < 0 or padded[:fixed] != pessimistic[:-1]:
+                return False
+            continue
+        if not CONSTRAINT_CHECKS[operator](order):
+            return False
+    return True
+
+
 def publish_report(report_path: str, report: Dict[str, Any]) -> None:
     """Replaces the report whole, or leaves the previous one exactly as it was.
 
@@ -183,11 +284,16 @@ class TerraformLockAuditor(URLGetter):
     single repo can see that five majors of the same provider are pinned across a fleet.
     That fleet-wide spread is the signal this exists to surface.
 
-    Where the pin sits gets three distinct answers rather than one, because they call for
+    Where the pin sits gets one of five answers rather than one, because they call for
     different work:
 
-    * `stale` - a newer version exists inside the pinned release line, so the move is one the
-      existing constraint already permits. The actionable one.
+    * `stale` - a newer version exists inside the pinned release line and the lock's
+      `constraints` permit it, so `terraform init -upgrade` takes it. The actionable one.
+    * `constrained` - a newer version exists inside the pinned release line, but the lock's
+      `constraints` forbid it, such as `= 5.0.0`. Closing it means editing the constraint, so
+      it never counts as stale and never fails a run. The lock records the constraints from
+      its last `terraform init`; a configuration edited since then can already allow the bump,
+      which only reading the configuration would show.
     * `major_behind` - the pin is already the newest in its line, but a newer line exists.
       That is a migration, not a bump, so conflating it with `stale` would make a report
       nobody can act on. See `major_line_prefix` for what counts as a line, and note the
@@ -203,7 +309,8 @@ class TerraformLockAuditor(URLGetter):
     the public registry 404s for), `ignored` (named in `ignore_providers`), `malformed_source`
     (a source address that is not host/namespace/name), and `unparsable_pin` (a provider block
     with no `version =` line). A single `unchecked_host` label for all four made a typo
-    indistinguishable from a deliberate exclusion."""
+    indistinguishable from a deliberate exclusion. A `constraints` string the auditor cannot
+    read makes the pin `error`, with the reason, rather than a guess at what it permits."""
 
     description = __doc__
     input_variables = {
@@ -254,7 +361,7 @@ class TerraformLockAuditor(URLGetter):
             "required": False,
             "description": (
                 "Raise when any pin is stale within its major line. "
-                "major_behind alone never raises. Defaults to false."
+                "major_behind and constrained alone never raise. Defaults to false."
             ),
             "default": False,
         },
@@ -271,10 +378,16 @@ class TerraformLockAuditor(URLGetter):
         "terraform_pins_total": {"description": "Count of provider pins across all locks."},
         "terraform_stale_pins": {"description": "Count of pins behind within their major line."},
         "terraform_major_behind_pins": {"description": "Count of pins whose major line is old."},
+        "terraform_constrained_pins": {
+            "description": "Count of pins behind within their major line only past the constraint.",
+        },
         "terraform_ahead_pins": {
             "description": "Count of pins newer than anything the registry publishes.",
         },
         "terraform_lookup_errors": {"description": "Count of providers whose lookup failed."},
+        "terraform_constraint_errors": {
+            "description": "Count of pins whose lock constraints could not be read.",
+        },
         "terraform_summary": {"description": "One-line human summary, for a light or a log."},
     }
 
@@ -296,14 +409,16 @@ class TerraformLockAuditor(URLGetter):
         report_path = self.write_report(started, lock_paths, locks, providers, totals)
 
         summary = (
-            "{} stale, {} a major behind, of {} pins across {} locks "
-            "({} providers, {} lookup errors)".format(
+            "{} stale, {} a major behind, {} constrained, of {} pins across {} locks "
+            "({} providers, {} lookup errors, {} unreadable constraints)".format(
                 totals["stale"],
                 totals["major_behind"],
+                totals["constrained"],
                 totals["pins"],
                 totals["locks"],
                 totals["providers"],
                 totals["errors"],
+                totals["constraint_errors"],
             )
         )
         self.env["terraform_report_path"] = report_path
@@ -312,8 +427,10 @@ class TerraformLockAuditor(URLGetter):
         self.env["terraform_pins_total"] = totals["pins"]
         self.env["terraform_stale_pins"] = totals["stale"]
         self.env["terraform_major_behind_pins"] = totals["major_behind"]
+        self.env["terraform_constrained_pins"] = totals["constrained"]
         self.env["terraform_ahead_pins"] = totals["ahead"]
         self.env["terraform_lookup_errors"] = totals["errors"]
+        self.env["terraform_constraint_errors"] = totals["constraint_errors"]
         self.env["terraform_summary"] = summary
         elapsed = datetime.datetime.now(datetime.timezone.utc) - started
         self.output("{} in {:.1f}s -> {}".format(summary, elapsed.total_seconds(), report_path))
@@ -335,12 +452,16 @@ class TerraformLockAuditor(URLGetter):
             return explicit_paths
 
         roots = as_list(self.env.get("lock_search_roots")) or list(DEFAULT_SEARCH_ROOTS)
+        max_depth_value = self.env.get("max_depth", DEFAULT_MAX_DEPTH)
         try:
-            max_depth = int(self.env.get("max_depth", DEFAULT_MAX_DEPTH))
-        except (TypeError, ValueError) as cast_error:
+            # str() first, so 3.5 and True fail instead of becoming 3 and 1.
+            max_depth = int(str(max_depth_value).strip())
+        except ValueError:
+            max_depth = -1
+        if max_depth < 0:
             raise BadArgumentsError(
-                "max_depth must be a whole number, got {!r}".format(self.env.get("max_depth"))
-            ) from cast_error
+                "max_depth must be a whole number of 0 or more, got {!r}".format(max_depth_value)
+            )
         found: List[str] = []
         for root in roots:
             expanded = os.path.expanduser(str(root))
@@ -397,9 +518,9 @@ class TerraformLockAuditor(URLGetter):
     def pins_from_lock(self, path: str) -> Tuple[List[Dict[str, Any]], str]:
         """One lock file's provider blocks: source, pinned version, declared constraints."""
         try:
-            with open(path) as lock_file:
+            with open(path, encoding="utf-8") as lock_file:
                 contents = lock_file.read()
-        except OSError as read_error:
+        except (OSError, UnicodeDecodeError) as read_error:
             self.output("WARNING: {} unreadable: {}".format(path, read_error))
             return [], str(read_error)
 
@@ -435,6 +556,10 @@ class TerraformLockAuditor(URLGetter):
         providers: Dict[str, Dict[str, Any]] = {}
         lookup_started = datetime.datetime.now(datetime.timezone.utc)
         api_calls = 0
+        # Looked up before the first provider that needs it, once per run; a failure is kept and
+        # becomes every provider's error rather than being retried per provider.
+        providers_base = ""
+        discovery_error = ""
         for index, source in enumerate(provider_sources, start=1):
             parts = source.split("/")
             skip_reason = self.skip_reason(source, parts, ignored, registry_host)
@@ -448,13 +573,26 @@ class TerraformLockAuditor(URLGetter):
                 }
                 continue
             try:
-                payload = self.fetch_versions(registry_host, parts[1], parts[2])
+                if discovery_error:
+                    raise ProcessorError(discovery_error)
+                if not providers_base:
+                    api_calls += 1
+                    try:
+                        providers_base = self.discover_providers_base(registry_host)
+                    except ProcessorError as discovery_failure:
+                        discovery_error = str(discovery_failure)
+                        raise
+                payload = self.fetch_versions(providers_base, parts[1], parts[2])
                 api_calls += 1
-                versions = [str(item) for item in payload.get("versions") or []]
+                # A list comprehension of each version entry's "version" string.
+                versions = [
+                    str(item["version"])
+                    for item in payload.get("versions") or []
+                    if isinstance(item, dict) and item.get("version")
+                ]
                 providers[source] = {
                     "versions": versions,
                     "latest_stable": self.highest_stable(versions),
-                    "upstream_source": str(payload.get("source") or ""),
                     "error": "",
                     "skipped": False,
                 }
@@ -488,8 +626,18 @@ class TerraformLockAuditor(URLGetter):
             return "unchecked_host"
         return ""
 
-    def fetch_versions(self, host: str, namespace: str, name: str) -> Dict[str, Any]:
-        url = VERSIONS_ENDPOINT.format(host=host, namespace=namespace, name=name)
+    def discover_providers_base(self, host: str) -> str:
+        """The absolute URL of the host's provider API, ending in /, from service discovery."""
+        url = DISCOVERY_URL.format(host=host)
+        payload = self.fetch_json(url)
+        base = payload.get("providers.v1")
+        if not isinstance(base, str) or not base:
+            raise ProcessorError("{} names no providers.v1 service".format(url))
+        # A relative base resolves against the discovery document's own URL.
+        absolute = urllib.parse.urljoin(url, base)
+        return absolute if absolute.endswith("/") else absolute + "/"
+
+    def fetch_json(self, url: str) -> Dict[str, Any]:
         try:
             body = self.download(url, text=True)
         except ProcessorError as download_error:
@@ -500,6 +648,11 @@ class TerraformLockAuditor(URLGetter):
             raise ProcessorError("non-JSON from {}: {}".format(url, decode_error)) from decode_error
         if not isinstance(payload, dict):
             raise ProcessorError("non-object from {}".format(url))
+        return payload
+
+    def fetch_versions(self, providers_base: str, namespace: str, name: str) -> Dict[str, Any]:
+        url = providers_base + VERSIONS_PATH.format(namespace=namespace, name=name)
+        payload = self.fetch_json(url)
         # URLGetter's curl carries no --fail, so a 404 arrives as exit 0 with an error
         # object as the body; unchecked, a typo'd provider would read as "no versions".
         if payload.get("errors"):
@@ -519,7 +672,7 @@ class TerraformLockAuditor(URLGetter):
                 continue
             if major_prefix and not candidate.startswith(major_prefix):
                 continue
-            ranked.append((APLooseVersion(candidate), candidate))
+            ranked.append((version_key(candidate), candidate))
         if not ranked:
             return ""
         ranked.sort(key=lambda item: item[0])
@@ -538,9 +691,11 @@ class TerraformLockAuditor(URLGetter):
             "providers": len(looked_up),
             "current": 0,
             "stale": 0,
+            "constrained": 0,
             "major_behind": 0,
             "ahead": 0,
             "errors": 0,
+            "constraint_errors": 0,
             "skipped": 0,
         }
         for lock in locks:
@@ -557,15 +712,30 @@ class TerraformLockAuditor(URLGetter):
                 if provider.get("error"):
                     pin["status"] = "error"
                     pin["error"] = provider["error"]
-                    totals["errors"] += 1
                     continue
                 incomparable = self.incomparable_status(provider, pinned, latest_stable)
                 if incomparable:
                     pin["status"] = incomparable
                     totals["skipped"] += 1
                     continue
-                pin["status"] = self.compare_pin(pinned, latest_stable, latest_in_major)
+                try:
+                    latest_permitted = self.highest_permitted(
+                        provider.get("versions") or [], pinned, pin["constraints"]
+                    )
+                except ValueError as constraint_error:
+                    pin["status"] = "error"
+                    pin["error"] = "constraints {!r}: {}".format(
+                        pin["constraints"], constraint_error
+                    )
+                    totals["constraint_errors"] += 1
+                    continue
+                pin["latest_permitted"] = latest_permitted
+                pin["status"] = self.compare_pin(
+                    pinned, latest_stable, latest_in_major, latest_permitted
+                )
                 totals[pin["status"]] = totals.get(pin["status"], 0) + 1
+        # Providers whose lookup failed, once each however many locks pin them.
+        totals["errors"] = sum(1 for source in looked_up if providers[source].get("error"))
         return totals
 
     def incomparable_status(self, provider: Dict[str, Any], pinned: str, latest_stable: str) -> str:
@@ -580,13 +750,25 @@ class TerraformLockAuditor(URLGetter):
             return "no_stable_release"
         return ""
 
-    def compare_pin(self, pinned: str, latest_stable: str, latest_in_major: str) -> str:
-        """`stale` only when the pinned release line has something newer to move to."""
-        if pinned == latest_stable:
+    def highest_permitted(self, versions: List[str], pinned: str, constraints: str) -> str:
+        """Highest version in the pin's release line that its constraints permit. '' when none."""
+        # A list comprehension keeping the published versions the lock's constraints allow.
+        permitted = [version for version in versions if constraint_allows(version, constraints)]
+        return self.highest_stable(permitted, major_line_prefix(pinned))
+
+    def compare_pin(
+        self, pinned: str, latest_stable: str, latest_in_major: str, latest_permitted: str
+    ) -> str:
+        """`stale` only when the pinned release line has something newer the constraint permits;
+        `constrained` when it has something newer only past the constraint."""
+        # version_key, not string equality: 5.0 and 5.0.0+build1 are both 5.0.0.
+        if version_key(pinned) == version_key(latest_stable):
             return "current"
-        if latest_in_major and APLooseVersion(pinned) < APLooseVersion(latest_in_major):
+        if latest_permitted and version_key(pinned) < version_key(latest_permitted):
             return "stale"
-        if APLooseVersion(pinned) > APLooseVersion(latest_stable):
+        if latest_in_major and version_key(pinned) < version_key(latest_in_major):
+            return "constrained"
+        if version_key(pinned) > version_key(latest_stable):
             return "ahead"
         return "major_behind"
 
@@ -603,7 +785,7 @@ class TerraformLockAuditor(URLGetter):
                 for pin in lock["pins"]:
                     if pin["source"] == source and pin["version"] not in pinned_versions:
                         pinned_versions.append(pin["version"])
-            pinned_versions.sort(key=APLooseVersion)
+            pinned_versions.sort(key=version_key)
             provider["pinned_versions"] = pinned_versions
             # Dict comprehension: distinct release lines in use, order-preserving via dict.
             # Same helper `classify` uses, so a 0.x provider's lines read 0.9/0.10 rather than

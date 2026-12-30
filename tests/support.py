@@ -209,11 +209,10 @@ def write_stub_binary(
     stdout: str = "",
     stderr: str = "",
     exit_code: int = 0,
-    exit_codes_by_first_argument: Optional[Dict[str, int]] = None,
 ) -> StubBinary:
     """A #!/bin/sh stand-in for an external binary such as cosign, in its own temp dir removed
     when test_case finishes. Each run appends its argv to the log stub_invocations reads, prints
-    the canned output and exits exit_code, or the code named for its first argument. It uses only
+    the canned output and exits exit_code. It uses only
     builtins and absolute paths, so it still runs when a test empties PATH."""
     stub_dir = Path(tempfile.mkdtemp(prefix=f"stub-{name}-"))
     test_case.addCleanup(shutil.rmtree, stub_dir, ignore_errors=True)
@@ -225,21 +224,13 @@ def write_stub_binary(
     quoted_log = shlex.quote(str(stub.log_path))
     quoted_stdout = shlex.quote(str(stdout_path))
     quoted_stderr = shlex.quote(str(stderr_path))
-    first_argument_codes = exit_codes_by_first_argument or {}
-    # One shell case arm per first argument, e.g. "s3api) status=255 ;;" for aws s3api.
-    case_arms = "".join(
-        f"  {shlex.quote(argument)}) status={code} ;;\n"
-        for argument, code in first_argument_codes.items()
-    )
     script = (
         "#!/bin/sh\n"
         f"printf '%s\\037' \"$@\" >> {quoted_log}\n"
         f"printf '\\n' >> {quoted_log}\n"
         f"/bin/cat {quoted_stdout}\n"
         f"/bin/cat {quoted_stderr} >&2\n"
-        f"status={exit_code}\n"
-        f'case "$1" in\n{case_arms}esac\n'
-        'exit "$status"\n'
+        f"exit {exit_code}\n"
     )
     Path(stub.path).write_text(script, encoding="utf-8")
     os.chmod(stub.path, stat.S_IRWXU)
@@ -271,7 +262,9 @@ def redirect_hardcoded_binary(
         return real_subprocess.check_output(redirected, *args, **kwargs)
 
     stand_in = types.SimpleNamespace(
-        CalledProcessError=real_subprocess.CalledProcessError, check_output=check_output
+        CalledProcessError=real_subprocess.CalledProcessError,
+        STDOUT=real_subprocess.STDOUT,
+        check_output=check_output,
     )
     globals_patch = mock.patch.dict(module_globals, {"subprocess": stand_in})
     globals_patch.start()

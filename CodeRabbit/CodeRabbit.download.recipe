@@ -5,7 +5,7 @@
 	<key>Description</key>
 	<string>Parses the latest version from cli.coderabbit.ai, downloads the
 		matching darwin zip, unpacks it and verifies the code signature
-		of the coderabbit binary.</string>
+		of the coderabbit binary. Set platform to darwin-arm64 (default) for Apple silicon or darwin-x64 for Intel.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.coderabbit.download</string>
 	<key>Input</key>
@@ -40,9 +40,9 @@
 			<key>Arguments</key>
 			<dict>
 				<key>url</key>
-				<string>https://cli.coderabbit.ai/releases/latest/coderabbit-%platform%.zip</string>
+				<string>https://cli.coderabbit.ai/releases/%version%/coderabbit-%platform%.zip</string>
 				<key>filename</key>
-				<string>%NAME%-%version%.zip</string>
+				<string>%NAME%-%platform%-%version%.zip</string>
 			</dict>
 		</dict>
 		<dict>

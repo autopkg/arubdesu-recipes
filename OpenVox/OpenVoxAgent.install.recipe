@@ -12,7 +12,7 @@
 		<string>OpenVoxAgent</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.0.0</string>
+	<string>2.3</string>
 	<key>ParentRecipe</key>
 	<string>com.github.autopkg.arubdesu-recipes.download.OpenVoxAgent</string>
 	<key>Process</key>

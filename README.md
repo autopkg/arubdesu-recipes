@@ -4,6 +4,8 @@
 
 Recipes for <http://autopkg.github.io/autopkg/>
 
+Every recipe for an app the vendor builds per architecture downloads the Apple silicon (arm64) build unless an override sets its architecture input (`ARCH`, `arch`, `ARCHITECTURE` or `platform`, named in each download recipe's description). Package recipes put the architecture in the package filename, and Munki recipes set `supported_architectures`, except the deprecated Synergy recipe.
+
 ## Map
 
 ### Shared processors
@@ -19,12 +21,18 @@ Recipes for <http://autopkg.github.io/autopkg/>
 | `AppleSoftwareUpdateProductDownloader` | every package of a software update product, or only the one a recipe uses, and its .dist, checked against the catalog |
 | `AppleSoftwareUpdateProductBuilder` | that product rebuilt from Apple's .dist, after each component's signature is checked |
 | `Rsync` | a copy of selected paths with rsync's include and exclude rules, keeping symlinks and modes |
+| `AppleSimulatorRuntimeProvider` | the newest simulator runtime for a platform in Apple's index, with its download checked against Apple's signed Pallas answer |
+| `AppleSimulatorRuntimeUnpacker` | that runtime's archive decrypted and unpacked to its signed disk image |
+| `AppleIPSWProvider` | the IPSW Apple currently signs for a device model, with its SHA-1 |
+| `CosignVerifier` | whether a downloaded release asset carries the project's Sigstore signature, read with cosign, or without cosign, matches the release's checksums file |
+| `SantaCertSha` | whether an app's signature is valid (`codesign --verify --deep --strict`) and its leaf signing certificate has the expected SHA-256, read with santactl |
+| `SantaUnsignedSha` | Santa BINARY ALLOWLIST rules from the SHA-256 of binaries, including ones inside a .dmg |
 
-`GitHubLatestStableProvider` answers "what is the latest stable version" for one project. The two auditors answer "is what I already pin still current" across a whole directory of repos, and write a JSON report rather than downloading anything. The catalog provider, the product downloader and builder, and `Rsync` serve `Apple/`; see [Apple catalog packages](#apple-catalog-packages).
+`GitHubLatestStableProvider` answers "what is the latest stable version" for one project. The two auditors answer "is what I already pin still current" across a whole directory of repos, and write a JSON report rather than downloading anything. The catalog provider, the product downloader and builder, `Rsync`, and the simulator runtime and IPSW processors serve `Apple/`; see [Apple catalog packages](#apple-catalog-packages).
 
 #### Shared helpers are copied, and a hook keeps the copies equal
 
-`PreCommitPinAuditor` and `GitHubLatestStableProvider` both carry `PRERELEASE_MARKER` and `VERSION_IN_TAG`, all three processors carry their own `truthy`, and the two auditors share `as_list`, `publish_report`, their exit codes and their directory-walk settings. That duplication cannot be removed the obvious way. AutoPkg loads a processor with `importlib.util.spec_from_file_location` and **never puts the containing directory on `sys.path`** (`autopkglib/__init__.py`, `_load_processor_from_file`), so a shared processor that imports a sibling module raises `ImportError`, which AutoPkg turns into `AutoPackagerLoadError`. Copying is the only portable way to share a helper here.
+`PreCommitPinAuditor` and `GitHubLatestStableProvider` both carry `PRERELEASE_MARKER` and `VERSION_IN_TAG`, six processors carry their own `truthy` (the two auditors, `GitHubLatestStableProvider`, `AppleSoftwareUpdateCatalogProvider`, `AppleSoftwareUpdateProductDownloader` and `SantaCertSha`), and the two auditors share `as_list`, `publish_report`, their exit codes and their directory-walk settings. That duplication cannot be removed the obvious way. AutoPkg loads a processor with `importlib.util.spec_from_file_location` and **never puts the containing directory on `sys.path`** (`autopkglib/__init__.py`, `_load_processor_from_file`), so a shared processor that imports a sibling module raises `ImportError`, which AutoPkg turns into `AutoPackagerLoadError`. Copying is the only portable way to share a helper here.
 
 That makes undetected drift the real risk, so `scripts/check_duplicated_constants.py` runs as a local pre-commit hook and fails when any module-level constant or function defined in more than one shared processor disagrees. It compares parsed syntax trees with docstrings stripped, so reformatting and per-file prose pass while a changed regex or a changed comparison does not. A constant is compared by its value whether or not it has a type annotation, so annotating one copy is not drift.
 
@@ -48,13 +56,13 @@ AutoPkg's own `GitHubReleasesInfoProvider` is close, and its `sort_by_highest_ta
 
 If all three land, `GitHubLatestStableProvider` becomes a thin shim over the core processor and should be deleted. `PreCommitPinAuditor` carries its own copy of the same tag logic and would lose it too.
 
-`Rsync` here is a copy of `com.github.nmcspadden.shared/Rsync` from autopkg/nmcspadden-recipes, listed on AutoPkg's Noteworthy Processors page. Upstream's copy raises `NameError` on AutoPkg 3's Python, because it tests `isinstance(rsync_args, basestring)`, and it treats any stderr output as failure while ignoring rsync's exit status. This copy uses `str` and checks the exit status. `AppleGit.pkg` calls this copy until the fix is merged; then delete it and point the recipe at the nmcspadden identifier.
+`Rsync` here is a copy of `com.github.nmcspadden.shared/Rsync` from autopkg/nmcspadden-recipes, listed on AutoPkg's Noteworthy Processors page. Upstream's copy raises `NameError` on AutoPkg 3's Python, because it tests `isinstance(rsync_args, basestring)`, and it treats any stderr output as failure while ignoring rsync's exit status. This copy refuses `rsync_arguments` that are not a list (a `-k` override passes a string), uses `/usr/bin/rsync` when `rsync_path` is empty, and checks the exit status. `AppleGit.pkg` calls this copy until the fix is merged; then delete it and point the recipe at the nmcspadden identifier.
 
 `TerraformLockAuditor` is not an upstream candidate: the registry protocol is Terraform-specific and belongs in a recipe repo, not in core. It asks the registry rather than GitHub because the registry is what `terraform init` consults; a GitHub tag can name a version the registry never published, which no `init` will install.
 
 ### Apple catalog packages
 
-`Apple/` finds packages in Apple's software update catalog: macOS installers, the Command Line Tools component package, and from that, Apple's Git with its keychain credential helper, packaged without the rest of the Command Line Tools (`AppleGit`). `Apple/README.md` covers the catalog, the processor's control flow and its origin in macadmins/sofa, and each recipe.
+`Apple/` finds packages in Apple's software update catalog: macOS installers, the Command Line Tools component package, and from that, Apple's Git with its keychain credential helper, packaged without the rest of the Command Line Tools (`AppleGit`), Safari for older macOS lines, Pro Video Formats, and Final Cut Pro and Motion content. It also downloads simulator runtimes and IPSWs from Apple's other feeds. `Apple/README.md` covers the catalog, the processor's control flow and its origin in macadmins/sofa, and each recipe.
 
 ### OpenVox agent
 
@@ -71,7 +79,7 @@ Both search `~/Documents/GitHub` by default, which is where GitHub Desktop clone
 Control flow, the same for both:
 
 1. Walk each root in `LOCK_SEARCH_ROOTS` / `CONFIG_SEARCH_ROOTS` to `MAX_DEPTH` levels, skipping `.git`, `node_modules`, `.terraform`, caches and vendored trees. Both accept a comma-separated string rather than an array, because AutoPkg substitutes `%VARIABLES%` only inside strings: an array in `Input` could not be overridden, and `autopkg run -k` could not set one at all.
-2. Parse each file. The lock file is machine-generated, so two regexes read it without an HCL parser; configs go through PyYAML, which AutoPkg's Python ships.
+2. Parse each file. The lock file is machine-generated, so three regexes (provider block, version line, constraints line) read it without an HCL parser; configs go through PyYAML, which AutoPkg's Python ships.
 3. Resolve each distinct upstream **once**, however many files pin it. 22 configs sharing 9 hook repos is 9 lookups, which is what keeps a fleet-wide audit inside an hourly rate limit.
 4. Classify every pin, write the report, and set output variables including a one-line summary.
 
@@ -81,22 +89,25 @@ Statuses are deliberately more than two, because the remediation differs per sta
 | --- | --- | --- | --- |
 | `current` | yes | yes | nothing |
 | `stale` | yes | yes | a bump inside the line the constraint already permits |
+| `constrained` | yes | — | edit the constraint; the line has something newer, but the lock's `constraints` forbid it (the constraints recorded at the lock's last `terraform init`) |
 | `major_behind` | yes | — | a migration: edit the constraint, read a changelog |
 | `ahead` | yes | yes | usually nothing; a fork, a yank, or a typo to check |
 | `frozen_sha` | — | yes | `autoupdate --freeze`, since a SHA cannot be version-compared |
 | `local` | — | yes | nothing; an inline hook has no upstream |
-| `unchecked_host` | yes | yes | nothing; a private registry publishes no public latest |
+| `unchecked_host` | yes | yes | nothing; a private registry publishes no public latest (pre-commit: any repo not on github.com, whose HTTPS, `ssh://` (port 443 through `ssh.github.com` too) and `git@github.com:` URLs are all looked up) |
 | `ignored` | yes | yes | nothing; you named it in `IGNORE_*` |
 | `malformed_source` | yes | — | fix the source address in the lock |
 | `unparsable_pin` | yes | — | fix the provider block; it has no `version =` line |
 | `no_stable_release` | yes | — | nothing yet; upstream has published only prereleases |
-| `error` | yes | yes | retry, or read the recorded lookup failure |
+| `error` | yes | yes | retry, or read the recorded lookup failure; a Terraform pin whose `constraints` cannot be read is also `error`, with the reason, and counts in `terraform_constraint_errors` rather than `terraform_lookup_errors` |
+
+**A Terraform pin is `stale` only when its lock's `constraints` permit the newer version.** The auditor reads each lock's `constraints` string by Terraform's rules: comma-separated terms that must all hold, `=`, `!=`, `>`, `>=`, `<`, `<=` and `~>`, a bare version meaning `=`, and an empty string permitting everything. `~>` lets only its right-most segment grow, so `~> 5.0` allows 5.x from 5.0 and `~> 5.0.1` allows 5.0.x from 5.0.1. A prerelease candidate matches only a `=` term naming it exactly; a stable candidate compares against a prerelease bound normally, so `5.1.0` passes `!= 5.1.0-beta1` and `> 5.1.0-beta1`. The highest permitted version in the pin's line decides `stale`; a newer version in the line that only an edited constraint would allow, such as `5.100.0` under `= 5.0.0`, is `constrained`. The lock holds the constraints from its last `terraform init`, not the current configuration's: if the configuration was edited since, for example from `= 3.6.0` to `~> 3.6`, `terraform init -upgrade` can take a bump the auditor still calls `constrained` until the lock is written again.
 
 **What counts as a "line" is a string prefix, not parsed semver**, and two conventions get different answers. A CalVer provider reports a new line every calendar year. A version with no dot in it has no line at all and so can never be `major_behind`. `0.x` needs special handling: semver reserves breaking changes for the major *except* below 1.0, where the minor carries them, so `major_line_prefix` treats a `0.x` pin's line as `0.x`, and `0.9.0 → 0.10.0` is `major_behind` rather than a routine bump. A `0.0.x` pin has no line at all, because `0.0.x` promises nothing between releases, so every newer release is `major_behind`.
 
 The four statuses that mean "cannot be compared" are kept apart on purpose. Only `unchecked_host` is an absence of information about a real pin; `malformed_source` and `unparsable_pin` are defects in the input, and `no_stable_release` is a fact about upstream.
 
-`FAIL_ON_STALE` defaults to false so an audit reports without interrupting a chain. `major_behind` never raises, even when it is true.
+`FAIL_ON_STALE` defaults to false so an audit reports without interrupting a chain. `major_behind` and `constrained` never raise, even when it is true.
 
 Leaving `REPORT_PATH` empty means the recipe's own cache directory. Do not put the cache-dir variable in `Input`: `Input` values are substituted before that key exists, so it would resolve to a literal directory of that name. The processors reject a `report_path` still containing a `%` for exactly that reason.
 
@@ -126,7 +137,7 @@ Among the processors, exit codes exist only for the two auditors, which are the 
 
 | Code | Condition |
 | --- | --- |
-| 1 | an argument could not be parsed: not `key=value`, or a count that is not a whole number |
+| 1 | an argument could not be parsed: not `key=value`, a count that is not a whole number, or `max_depth` below 0 or `releases_per_page` below 1 |
 | 2 | nothing to audit: no config or lock file under the roots, or an explicitly named one does not exist |
 | 3 | the report could not be written, including a `report_path` that still holds a `%VARIABLE%` |
 | 4 | stale pins found while `FAIL_ON_STALE` is set; the report is written first |
@@ -145,9 +156,12 @@ Conditions that deliberately do **not** stop a run:
 
 - One repo or provider whose lookup fails is recorded as `error` on that entry; the audit finishes and reports the rest. A single rate-limited call should not discard 100 good answers.
 - A provider on a private registry host is `unchecked_host`. The public registry has no opinion about it, and an absence of information is not a stale pin. A malformed source address, a version-less provider block and a provider with no stable release ever published each get their own status, and none of them stop the run either.
-- A pin `ahead` of everything published does not stop the run. It is normally a fork or a republish, and it is reported rather than treated as failure.
+- A pin `ahead` of everything published does not stop the run. It is normally a fork or a republish, and it is reported rather than treated as failure. When the pin and the newest tag carry the same version, they are ordered as the newest tag was chosen: a prerelease (a tag matching the prerelease pattern, such as `-rc.9`) is below a release, and then the text after the version is compared as a version, so a rebuild suffix (`-1`, `.post1`) is above the bare release; `v1.0.0` is `ahead` of `v1.0.0-rc.1`, `v0.11.0.1-2` is `ahead` of `v0.11.0.1-1`, and `v0.11.0.1` is `stale` against `v0.11.0.1-1`. Equal suffixes in different tags are `stale`.
 - `major_behind` never stops the run, even under `FAIL_ON_STALE`. A major upgrade is a migration to schedule, not a failure to stop for.
-- A config that will not parse is recorded with its parse error and skipped.
+- `constrained` never stops the run, even under `FAIL_ON_STALE`. The constraint recorded in the lock forbids the bump, so the fix is a deliberate constraint edit (or, if the configuration already changed, a `terraform init -upgrade` that rewrites the lock).
+- A config that will not parse, or that pre-commit itself would refuse (top level not a mapping, `repos` missing or not a list), is recorded with its parse error and skipped. A `repos` entry that is not a mapping or has no `repo` is named in the config's parse error (`repos entry 4 is not a mapping`), and the config's other entries are still audited. A repo URL's `user:password@` is removed before the URL is classified or written to the report.
+
+`TerraformLockAuditor` first reads `https://<registry_host>/.well-known/terraform.json`, once per run, for the `providers.v1` base, as `terraform init` does: `/v1/providers/` on registry.terraform.io and registry.opentofu.org, `/api/registry/v1/providers/` on Terraform Enterprise and HCP Terraform. It then reads `<base><namespace>/<name>/versions` for each provider. When discovery fails, every looked-up provider gets that failure as its `error`, and discovery is not retried.
 
 `URLGetter`'s curl carries no `--fail`, so an HTTP 404 arrives as a successful call whose body is an error object. `TerraformLockAuditor` checks for a registry `errors` key explicitly; without that, a missing provider reads as a successful response that merely lists no versions.
 
@@ -169,12 +183,12 @@ The suite runs in a venv built from AutoPkg's Python framework, with `--system-s
 
 Build it from the framework's `bin/python3.11`, not from the `/usr/local/autopkg/python` symlink. A venv built through the symlink records `/usr/local/autopkg` as its home, cannot find `lib-dynload`, and fails on its first C extension, so `ensurepip` exits 1 for want of `_posixsubprocess`.
 
-Then run `./run-tests.sh`. Extra arguments go to `unittest discover`, for example `./run-tests.sh -k Safari -v`, and run the tests in one process. Control flow:
+Then run `./run-tests.sh`. Extra arguments go to `unittest discover`, for example `./run-tests.sh -k safari -v` (`-k` is case-sensitive), and run the tests in one process. Control flow:
 
 1. Check that AutoPkg's Python (`AUTOPKG_PYTHON`, default `/usr/local/autopkg/python`) and autopkglib (`AUTOPKGLIB_DIR`, default `/Library/AutoPkg`) exist.
 2. Check that the venv (`AUTOPKG_VENV`, default `~/Documents/apkgvenv`) exists and imports coverage. If not, print the two commands above, with the framework path worked out from AutoPkg's Python.
 3. Check that the venv runs the same Python version as AutoPkg. An AutoPkg upgrade that replaces its Python framework changes AutoPkg's version and leaves the venv behind. If they differ, print the command that recreates the venv.
-4. Print a UTC start time, delete earlier coverage data, and set `PYTHONPATH` to autopkglib's folder. With no arguments, list every test class the way `unittest discover` finds them, and run each class as its own `coverage run -m unittest <class>` process, `TEST_JOBS` at a time (default: the number of CPUs), each writing its own coverage file. Discovery's own stdout goes to stderr, so a module that prints on import, as AutoPkg 3.0.0's `MunkiSetDefaultCatalog` does where pyobjc is missing, cannot add a bogus class name, and a module that fails to import stops the run with exit 4 and its import error. Print the total tests and expected failures, and the output of any class that failed. A class counts as failed when its process exits nonzero or its log has no `Ran` line, and each is printed once. A class whose `coverage` process is killed is recorded by the worker's `|| echo`, and later classes still run. When a worker's own shell is killed or cannot start, `xargs` exits nonzero and starts no more classes; those classes have no `Ran` line, so they are printed as failed, "(never started)", and the run exits 4. While the classes run, with a terminal attached and `CI` unset, a line written straight to the terminal counts finished classes once a second and estimates the time left from the pace so far, then clears itself; pre-commit shows a hook's own output only after the hook ends, so this is the only progress a commit shows. On 2026-12-29 this took the suite from 152 s to 24 s on a 12-core Mac. With arguments, run `coverage run -m unittest discover --start-directory tests --top-level-directory .` with them, in one process.
+4. Print a UTC start time, delete earlier coverage data, and set `PYTHONPATH` to autopkglib's folder. With no arguments, list every test class the way `unittest discover` finds them, and run each class as its own `coverage run -m unittest <class>` process, `TEST_JOBS` at a time (default: the number of CPUs), each writing its own coverage file. Discovery's own stdout goes to stderr, so a module that prints on import, as AutoPkg 3.0.0's `MunkiSetDefaultCatalog` does where pyobjc is missing, cannot add a bogus class name, and a module that fails to import stops the run with exit 5 and its import error. Print the total tests and expected failures, and the output of any class that failed. A class counts as failed when its process exits nonzero or its log has no `Ran` line, and each is printed once. A class whose `coverage` process is killed is recorded by the worker's `|| echo`, and later classes still run. When a worker's own shell is killed or cannot start, `xargs` exits nonzero and starts no more classes; those classes have no `Ran` line, so they are printed as failed, "(never started)", and the run exits 5. While the classes run, with a terminal attached and `CI` unset, a line written straight to the terminal counts finished classes once a second and estimates the time left from the pace so far, then clears itself; pre-commit shows a hook's own output only after the hook ends, so this is the only progress a commit shows. On 2026-12-29 this took the suite from 152 s to 24 s on a 12-core Mac. With arguments, run `coverage run -m unittest discover --start-directory tests --top-level-directory .` with them, in one process, and exit 5 when it fails or runs no test, as a mistyped `-k` filter does: unittest on Python 3.11 exits 0 for that.
 5. Combine the coverage data, which includes processors that tests run as programs, because `.coveragerc` sets `patch = subprocess`. Print the report with missing lines and branches, then a UTC end time.
 
 | Code | Condition |
@@ -182,8 +196,9 @@ Then run `./run-tests.sh`. Extra arguments go to `unittest discover`, for exampl
 | 1 | AutoPkg's Python or autopkglib is missing |
 | 2 | the venv is missing or has no coverage.py |
 | 3 | the venv's Python version differs from AutoPkg's |
-| 4 | a test failed or raised an error, so no coverage report is printed |
-| 5 | coverage.py could not produce its report, for example because no data was recorded |
+| 4 | `mktemp` could not create the run's temporary log file or folder, for example because `TMPDIR` names a missing folder, or a filtered run could not write its log |
+| 5 | a test failed or raised an error, or a filtered run matched no test, so no coverage report is printed |
+| 6 | coverage.py could not produce its report, for example because no data was recorded |
 
 How the tests work:
 
@@ -191,7 +206,7 @@ How the tests work:
 - HTTP goes through each processor's real `URLGetter` and `GitHubSession` code. The tests set `CURL_PATH` to a shim that runs `tests/fake_curl.py` with `python -I -S`, which answers each URL from a fixture, answers any other URL with a 404, and logs every request. `-I -S` skips site-packages, so coverage.py, which `.coveragerc` starts in every Python subprocess, is not started in each fake request: on 2026-12-29 that cut the Apple software update catalog tests from 90 s to 37 s. It also follows curl on the options the Apple processors use: `If-Modified-Since` and `If-None-Match` headers, with a route's `last_modified` answering a request that is not older with 304 and an ETag never causing one, as at swscan.apple.com; `--dump-header`, `--write-out %{http_code}` and `--speed-time`, which it logs; and `--compressed`, which decodes a body sent with `Content-Encoding: x-gzip`. Tests check which URLs a processor requested as well as its outputs. No test uses the network.
 - `GitHubSession` reads the `GITHUB_TOKEN` preference or `~/.autopkg_gh_token` when it is created, so every test that creates one patches `autopkglib.github.get_github_token` to return nothing, and no test reads a real credential.
 - `run_standalone` runs a processor file as a program, so the auditors' exit codes in the table above are tested end to end. It runs from the repo root, because `.coveragerc`'s source folders are relative and a subprocess started elsewhere is not measured. Tests pass every path argument, `report_path` included, so nothing is written into the repo, and `block_token=True` for any processor that calls the GitHub API. Tests read the plist such a run prints with `standalone_plist`, which first removes a warning core AutoPkg prints to stdout where pyobjc is missing, as on Linux: `autopkglib/MunkiSetDefaultCatalog.py` reports its failed `Foundation` import with `log()`, where its sibling processors use `log_err()`.
-- External binaries are stand-ins from `write_stub_binary`, which log their arguments and print canned output. A processor that hardcodes a path, such as `/usr/local/bin/santactl` or `/usr/local/bin/aws`, gets its `subprocess` calls sent to the stand-in by `redirect_hardcoded_binary`, and `patch_dmg_mounts` replaces DmgMounter's mount and unmount, so no test runs those tools or mounts a disk image. `Rsync`'s tests run the real `/usr/bin/rsync`. On macOS the product builder's tests run the real `pkgbuild`, `productbuild` and `pkgutil`. Elsewhere its components are placeholder files, and the 3 tests that need those tools are skipped, so CI on Linux runs the 2 that stop before the signature check. The Apple software update builder and pkg recipe tests are the exception: they run Apple's own `pkgbuild`, `productbuild` and `pkgutil`, so they are skipped off macOS, including in the Ubuntu CI jobs.
+- External binaries are stand-ins from `write_stub_binary`, which log their arguments and print canned output. A processor that hardcodes a path, such as `/usr/local/bin/santactl`, gets its `subprocess` calls sent to the stand-in by `redirect_hardcoded_binary`, and `patch_dmg_mounts` replaces DmgMounter's mount and unmount, so no test runs those tools or mounts a disk image. `Rsync`'s tests run the real `/usr/bin/rsync`. On macOS the product builder's tests run the real `pkgbuild`, `productbuild` and `pkgutil`. Elsewhere its components are placeholder files, and the 3 tests that need those tools are skipped, so CI on Linux runs the 3 that stop before the signature check. The Apple software update builder and pkg recipe tests are the exception: they run Apple's own `pkgbuild`, `productbuild` and `pkgutil`, so they are skipped off macOS, including in the Ubuntu CI jobs.
 - Each processor's tests are in `tests/test_<processor_snake_case>.py` and its fixtures in `tests/fixtures/<processor_snake_case>/`. Fixtures are trimmed copies of real responses, such as 25 products from Apple's software update catalog and their English `.dist` files, that keep every value a processor reads. Each is under 100 KB, the repo's large-file limit, and uses example.com or corp.example.com for any host that is not a public vendor's.
 - A test that exposes a bug in a processor is written for the correct behavior, marked `@unittest.expectedFailure`, and starts with a `# Defect:` comment naming the bug. The fix makes that test pass, which unittest counts as a failure, so the fix removes the decorator.
 

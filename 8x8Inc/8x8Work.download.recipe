@@ -5,7 +5,7 @@
     <key>Comment</key>
     <string>Set ARCHITECTURE to "-arm64" to download for Apple Silicon. Set empty for Intel.</string>
     <key>Description</key>
-    <string>Downloads the latest arm64 version of 8x8 Work</string>
+    <string>Downloads the latest 8x8 Work for Apple silicon. Set ARCHITECTURE to "-arm64" (default) for Apple silicon or to an empty string for Intel.</string>
     <key>Identifier</key>
     <string>com.github.arubdesu.download.8x8Work</string>
     <key>Input</key>
@@ -21,24 +21,13 @@
     <array>
         <dict>
             <key>Processor</key>
-            <string>URLTextSearcher</string>
-            <key>Arguments</key>
-            <dict>
-                <key>url</key>
-                <string>https://help.8x8.com/support/docs/download-8x8-work-for-desktop</string>
-                <key>re_pattern</key>
-                <string>href="(https://work-desktop-assets\.8x8\.com/prod-publish/ga/work%ARCHITECTURE%-dmg-v[0-9.-]+\.dmg)"</string>
-            </dict>
-        </dict>
-        <dict>
-            <key>Processor</key>
             <string>URLDownloader</string>
             <key>Arguments</key>
             <dict>
                 <key>url</key>
-                <string>%match%</string>
+                <string>https://work-desktop-assets.8x8.com/prod-publish/ga/latest/work%ARCHITECTURE%-dmg-latest.dmg</string>
                 <key>filename</key>
-                <string>%NAME%.dmg</string>
+                <string>%NAME%%ARCHITECTURE%.dmg</string>
             </dict>
         </dict>
         <dict>

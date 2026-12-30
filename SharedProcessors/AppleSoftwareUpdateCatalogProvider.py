@@ -288,6 +288,15 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
                 "Only consider versions whose first component is this, e.g. 26. Empty means any."
             ),
         },
+        "apple_silicon_from_major": {
+            "required": False,
+            "default": "",
+            "description": (
+                "When the chosen product's .dist has no hostArchitectures and its major version is "
+                "this or higher, additional_pkginfo gets supported_architectures ['arm64']. The "
+                "macOS 27 installer's .dist has none, and its payload runs only on Apple silicon."
+            ),
+        },
         "title_contains": {
             "required": False,
             "default": "",
@@ -483,8 +492,16 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         gating: Dict[str, Any] = {
             key: winner[key] for key in ("minimum_os_version", "maximum_os_version") if winner[key]
         }
+        apple_silicon_from_major = str(self.env.get("apple_silicon_from_major") or "")
+        winner_major = winner["version"].split(".")[0]
         if winner["host_architectures"]:
             gating["supported_architectures"] = winner["host_architectures"].split(",")
+        elif (
+            apple_silicon_from_major.isdigit()
+            and winner_major.isdigit()
+            and int(winner_major) >= int(apple_silicon_from_major)
+        ):
+            gating["supported_architectures"] = ["arm64"]
         self.env["additional_pkginfo"] = gating
         if truthy(self.env.get("report_new_selection")):
             self.report_if_new(winner)
@@ -496,8 +513,12 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
 
     def report_if_new(self, winner: Dict[str, Any]) -> None:
         """Sets the summary result unless the downloader's record names this key and version."""
-        record_path = os.path.join(self.env["RECIPE_CACHE_DIR"], SELECTION_RECORD_FILENAME)
+        # Run standalone without RECIPE_CACHE_DIR there is no record, so the choice reads as new.
+        cache_dir = self.env.get("RECIPE_CACHE_DIR") or ""
+        record_path = os.path.join(cache_dir, SELECTION_RECORD_FILENAME) if cache_dir else ""
         try:
+            if not record_path:
+                raise OSError("no RECIPE_CACHE_DIR")
             with open(record_path, "rb") as record_file:
                 record = plistlib.load(record_file)
         except (OSError, ExpatError, plistlib.InvalidFileException, ValueError, AttributeError):
@@ -523,7 +544,13 @@ class AppleSoftwareUpdateCatalogProvider(URLGetter):
         download goes to a temporary name and replaces the cached copy only once it reads as a
         catalog, so an interrupted run or a bad response leaves the last good catalog.
         """
-        downloads = os.path.join(self.env["RECIPE_CACHE_DIR"], "downloads")
+        cache_dir = self.env.get("RECIPE_CACHE_DIR")
+        if not cache_dir:
+            raise ProcessorError(
+                "catalog_url needs RECIPE_CACHE_DIR to cache the catalog in; "
+                "set it, or pass catalog_path."
+            )
+        downloads = os.path.join(cache_dir, "downloads")
         os.makedirs(downloads, exist_ok=True)
         path = os.path.join(downloads, CATALOG_FILENAME)
         info_path = f"{path}{CATALOG_INFO_SUFFIX}"

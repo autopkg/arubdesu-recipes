@@ -5,7 +5,7 @@
 	<key>Comment</key>
 	<string>Created with Recipe Robot v2.3.1 (https://github.com/homebysix/recipe-robot)</string>
 	<key>Description</key>
-	<string>Downloads the latest version of AirBuddy and imports it into Munki.</string>
+	<string>Downloads the latest AirBuddy release and imports it into Munki. AirBuddy 2 by default; set RELEASE_TRAIN as the download recipe describes for AirBuddy 3, which needs its own license. Both versions install /Applications/AirBuddy.app under the name AirBuddy, so an AirBuddy 3 override replaces AirBuddy 2 on every Mac that has the item; give it another NAME to offer both.</string>
 	<key>Identifier</key>
 	<string>com.github.arubdesu.munki.AirBuddy2</string>
 	<key>Input</key>

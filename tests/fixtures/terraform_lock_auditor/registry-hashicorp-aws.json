@@ -1,23 +1,78 @@
 {
-  "id": "hashicorp/aws/6.2.0",
-  "owner": "hashicorp",
-  "namespace": "hashicorp",
-  "name": "aws",
-  "alias": "aws",
-  "version": "6.2.0",
-  "tag": "v6.2.0",
-  "description": "terraform-provider-aws",
-  "source": "https://github.com/hashicorp/terraform-provider-aws",
-  "published_at": "2026-12-01T18:00:00Z",
-  "downloads": 0,
-  "tier": "official",
-  "logo_url": "/images/providers/aws.png",
+  "id": "hashicorp/aws",
   "versions": [
-    "5.39.1",
-    "5.40.0",
-    "5.90.0",
-    "6.0.0",
-    "6.3.0-beta1",
-    "6.2.0"
-  ]
+    {
+      "version": "5.39.1",
+      "protocols": [
+        "5.0"
+      ],
+      "platforms": [
+        {
+          "os": "darwin",
+          "arch": "arm64"
+        }
+      ]
+    },
+    {
+      "version": "5.40.0",
+      "protocols": [
+        "5.0"
+      ],
+      "platforms": [
+        {
+          "os": "darwin",
+          "arch": "arm64"
+        }
+      ]
+    },
+    {
+      "version": "5.90.0",
+      "protocols": [
+        "5.0"
+      ],
+      "platforms": [
+        {
+          "os": "darwin",
+          "arch": "arm64"
+        }
+      ]
+    },
+    {
+      "version": "6.0.0",
+      "protocols": [
+        "5.0"
+      ],
+      "platforms": [
+        {
+          "os": "darwin",
+          "arch": "arm64"
+        }
+      ]
+    },
+    {
+      "version": "6.3.0-beta1",
+      "protocols": [
+        "5.0"
+      ],
+      "platforms": [
+        {
+          "os": "darwin",
+          "arch": "arm64"
+        }
+      ]
+    },
+    {
+      "version": "6.2.0",
+      "protocols": [
+        "5.0"
+      ],
+      "platforms": [
+        {
+          "os": "darwin",
+          "arch": "arm64"
+        }
+      ]
+    }
+  ],
+  "warnings": null
 }

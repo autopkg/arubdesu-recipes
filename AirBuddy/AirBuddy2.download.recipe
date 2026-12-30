@@ -5,30 +5,48 @@
 	<key>Comment</key>
 	<string>Created with Recipe Robot v2.3.1 (https://github.com/homebysix/recipe-robot)</string>
 	<key>Description</key>
-	<string>Downloads the latest version of AirBuddy.</string>
+	<string>Downloads the latest AirBuddy release for one major version from the vendor's download service, the one its website's download page uses. RELEASE_TRAIN picks the version: RELEASE-72656C65-5BA2-4A0D-A82E-3B87DD5F1228 (the default) for AirBuddy 2, RELEASE-TAEYANG-23E9FD2C-F1B4-42AA-8618-89F0AD329050 for AirBuddy 3. AirBuddy 3 needs its own license, which AirBuddy 2 licenses do not cover. The last AirBuddy 2 release was 2.8.1 on 2026-05-06.</string>
 	<key>Identifier</key>
 	<string>com.github.arubdesu.download.AirBuddy2</string>
 	<key>Input</key>
 	<dict>
 		<key>NAME</key>
 		<string>AirBuddy</string>
+		<key>RELEASE_TRAIN</key>
+		<string>RELEASE-72656C65-5BA2-4A0D-A82E-3B87DD5F1228</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.3</string>
+	<string>3.0.0</string>
 	<key>Process</key>
 	<array>
 		<dict>
+			<key>Processor</key>
+			<string>URLTextSearcher</string>
 			<key>Arguments</key>
 			<dict>
-				<key>appcast_url</key>
-				<string>https://su.airbuddy.app/kCRSAmcjBc/appcast_hyeon.xml</string>
+				<key>Comment</key>
+				<string>The service answers {"token": ..., "link": ".../WebDownload/&lt;train name&gt;/&lt;token&gt;/AirBuddy_v3.2.dmg"}, with a new token each call, and HTTP 400 {"error": "Invalid train: ..."} for an unknown train, which matches nothing here.</string>
+				<key>url</key>
+				<string>https://appfeedback.rambo.codes/v1/downloadLink?train=%RELEASE_TRAIN%</string>
+				<key>re_pattern</key>
+				<string>"link"\s*:\s*"(?P&lt;url&gt;https://download\.airbuddy\.app/[^"]+/(?P&lt;dmg_name&gt;AirBuddy_v[^"/]+\.dmg))"</string>
 			</dict>
-			<key>Processor</key>
-			<string>SparkleUpdateInfoProvider</string>
 		</dict>
 		<dict>
 			<key>Processor</key>
 			<string>URLDownloader</string>
+			<key>Arguments</key>
+			<dict>
+				<key>Comment</key>
+				<string>Saved under the link's own versioned name, such as AirBuddy_v3.2.dmg, since the URL's token changes on every run. The host answers no conditional request: AirBuddy 2's sends no Last-Modified or ETag, and AirBuddy 3's Last-Modified is when the CDN filled its cache, which changes. So every run transfers the image again (33 to 45 MB), and the file's SHA-1 in x-bz-content-sha1, with its size, decides whether it changed.</string>
+				<key>filename</key>
+				<string>%dmg_name%</string>
+				<key>HEADERS_TO_TEST</key>
+				<array>
+					<string>x-bz-content-sha1</string>
+					<string>Content-Length</string>
+				</array>
+			</dict>
 		</dict>
 		<dict>
 			<key>Processor</key>

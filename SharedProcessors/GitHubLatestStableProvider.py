@@ -66,6 +66,16 @@ def truthy(value: Any, default: bool = False) -> bool:
     return bool(value)
 
 
+def tag_suffix(tag: str) -> str:
+    """What follows the version in a tag, such as -rc.10 in v1.0.0-rc.10, so two tags whose
+    versions compare equal (1.0 and 1.0.0) are ordered by their suffixes alone."""
+    match = VERSION_IN_TAG.search(tag)
+    if not match:
+        return tag
+    suffix_start = match.end()
+    return tag[suffix_start:]
+
+
 class NoMatchingAssetError(ProcessorError):
     """Raised when the chosen release carries no asset matching asset_regex."""
 
@@ -199,7 +209,20 @@ class GitHubLatestStableProvider(Processor):
 
     def gather_candidates(self, session: Any, repo: str) -> Tuple[List[Dict[str, Any]], str]:
         """Releases first; tags only when the repo has published no Releases at all."""
-        per_page = int(self.env.get("releases_per_page", DEFAULT_PER_PAGE))
+        per_page_value = self.env.get("releases_per_page")
+        if per_page_value is None or per_page_value == "":
+            per_page_value = DEFAULT_PER_PAGE
+        try:
+            # str() first, so 3.5 and True fail instead of becoming 3 and 1.
+            per_page = int(str(per_page_value).strip())
+        except ValueError:
+            per_page = 0
+        if per_page < 1:
+            raise ProcessorError(
+                "releases_per_page must be a whole number of 1 or more, got {!r}".format(
+                    per_page_value
+                )
+            )
         releases = self.fetch_json(session, "/repos/{}/releases".format(repo), per_page)
         candidates = [
             {
@@ -292,10 +315,19 @@ class GitHubLatestStableProvider(Processor):
                     tag_regex or "",
                 )
             )
-        # Sort on (version, tag): the tag is the tie-break so two tags carrying the same
-        # version - shellcheck-py ships both v0.11.0.1 and a rebuild tagged v0.11.0.1-1 -
-        # resolve the same way on every run instead of by API list order.
-        ranked.sort(key=lambda item: (item[0], item[1]["tag"]))
+        # Sort on (version, stable, suffix as a version, tag). A release outranks a prerelease of
+        # the same version, since the version omits the -rc1 suffix, and rc.10 outranks rc.9. The
+        # tag is the last tie-break, so two tags carrying the same version - shellcheck-py ships
+        # both v0.11.0.1 and a rebuild tagged v0.11.0.1-1 - resolve the same way on every run
+        # instead of by API list order.
+        ranked.sort(
+            key=lambda item: (
+                item[0],
+                not self.is_prerelease(item[1]),
+                APLooseVersion(tag_suffix(item[1]["tag"])),
+                item[1]["tag"],
+            )
+        )
         _, winner, version = ranked[-1]
         tied = [item[1]["tag"] for item in ranked if item[2] == version]
         if len(tied) > 1:

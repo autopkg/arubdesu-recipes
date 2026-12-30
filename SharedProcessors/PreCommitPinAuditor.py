@@ -23,7 +23,7 @@ import json
 import os
 import re
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 # pyright: reportMissingImports=false
 import autopkglib.github  # ty: ignore[import-not-found]  # pylint: disable=import-error
@@ -57,7 +57,13 @@ PRUNED_DIRECTORY_NAMES = frozenset(
         "dist",
     )
 )
-GITHUB_REPO_URL = re.compile(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$")
+# HTTPS, ssh:// (SSH over port 443 too) and scp-style git@github.com:owner/repo all name a
+# repo the API can look up.
+GITHUB_REPO_URL = re.compile(
+    r"^(?:https?://(?:www\.)?github\.com/|ssh://(?:git@)?(?:ssh\.)?github\.com(?::443)?/"
+    r"|git@github\.com:)"
+    r"([^/]+)/([^/]+?)(?:\.git)?/?$"
+)
 # A rev that is a bare 40- or 7-to-40-char hex string is a frozen SHA, which pre-commit
 # writes with `pre-commit autoupdate --freeze`. Comparing it to a tag is meaningless.
 FROZEN_SHA = re.compile(r"^[0-9a-f]{7,40}$")
@@ -71,6 +77,8 @@ FROZEN_SHA = re.compile(r"^[0-9a-f]{7,40}$")
 # `-apple`, `-bookworm` and `-build2` all read as prereleases.
 # Byte-identical with GitHubLatestStableProvider.py by requirement; the
 # check-duplicated-constants pre-commit hook fails the run if the two drift.
+# The user:password@ between "//" and the host, the last @ before the path counting.
+USERINFO = re.compile(r"(?<=//)[^/?#]*@")
 PRERELEASE_MARKER = re.compile(
     r"(?:[-_.]|\d)(?:alpha|beta|preview|pre|rc|dev|next)(?![a-z])"
     r"|(?:[-_.]|\d)[ab]\d+",
@@ -130,6 +138,30 @@ def truthy(value: Any, default: bool = False) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in TRUE_STRINGS
     return bool(value)
+
+
+def tag_suffix(tag: str) -> str:
+    """What follows the version in a tag, such as -rc.10 in v1.0.0-rc.10, so two tags whose
+    versions compare equal (1.0 and 1.0.0) are ordered by their suffixes alone."""
+    match = VERSION_IN_TAG.search(tag)
+    if not match:
+        return tag
+    suffix_start = match.end()
+    return tag[suffix_start:]
+
+
+def tag_rank(tag: str, flagged_prerelease: bool = False) -> Tuple[bool, APLooseVersion]:
+    """How highest_stable_tag orders tags of one version: a release (neither flagged by GitHub
+    nor matching PRERELEASE_MARKER) above a prerelease, then what follows the version, read as
+    a version (rc.10 over rc.9, -1 and .post1 over nothing)."""
+    prerelease = flagged_prerelease or bool(PRERELEASE_MARKER.search(tag))
+    return (not prerelease, APLooseVersion(tag_suffix(tag)))
+
+
+def without_credentials(repo_url: str) -> str:
+    """repo_url with any user:password@ removed, since the report is world-readable. A regex,
+    not urlsplit, so a malformed URL cannot raise and IPv6 brackets and the port stay as written."""
+    return USERINFO.sub("", repo_url, count=1)
 
 
 def publish_report(report_path: str, report: Dict[str, Any]) -> None:
@@ -323,12 +355,16 @@ class PreCommitPinAuditor(Processor):
             return explicit_paths
 
         roots = as_list(self.env.get("config_search_roots")) or list(DEFAULT_SEARCH_ROOTS)
+        max_depth_value = self.env.get("max_depth", DEFAULT_MAX_DEPTH)
         try:
-            max_depth = int(self.env.get("max_depth", DEFAULT_MAX_DEPTH))
-        except (TypeError, ValueError) as cast_error:
+            # str() first, so 3.5 and True fail instead of becoming 3 and 1.
+            max_depth = int(str(max_depth_value).strip())
+        except ValueError:
+            max_depth = -1
+        if max_depth < 0:
             raise BadArgumentsError(
-                "max_depth must be a whole number, got {!r}".format(self.env.get("max_depth"))
-            ) from cast_error
+                "max_depth must be a whole number of 0 or more, got {!r}".format(max_depth_value)
+            )
         found: List[str] = []
         for root in roots:
             expanded = os.path.expanduser(str(root))
@@ -394,16 +430,31 @@ class PreCommitPinAuditor(Processor):
             return [], str(parse_error)
         if not isinstance(document, dict):
             return [], "top level is not a mapping"
+        # pre-commit refuses a config whose repos is missing or anything but an array.
+        if "repos" not in document:
+            return [], "repos is missing"
+        repos = document["repos"]
+        if not isinstance(repos, list):
+            return [], "repos is not a list"
 
         pins: List[Dict[str, Any]] = []
-        for entry in document.get("repos") or []:
+        # pre-commit refuses a config with an entry that is not a mapping or has no repo. Each one
+        # is named in the parse error, and the valid entries are still audited.
+        entry_errors: List[str] = []
+        for index, entry in enumerate(repos):
             if not isinstance(entry, dict):
+                entry_errors.append("repos entry {} is not a mapping".format(index))
                 continue
-            repo_url = str(entry.get("repo") or "")
+            if not entry.get("repo"):
+                entry_errors.append("repos entry {} has no repo".format(index))
+                continue
+            # Classified without credentials, so https://token@github.com/... is still looked up.
+            repo_url = without_credentials(str(entry["repo"]))
             revision = str(entry.get("rev") or "")
+            hooks = entry.get("hooks") or []
             hook_ids = [
                 str(hook.get("id") or "")
-                for hook in entry.get("hooks") or []
+                for hook in (hooks if isinstance(hooks, list) else [])
                 if isinstance(hook, dict)
             ]
             owner_repo = self.github_repo_from_url(repo_url)
@@ -416,7 +467,7 @@ class PreCommitPinAuditor(Processor):
                     "status": self.initial_status(repo_url, revision, owner_repo),
                 }
             )
-        return pins, ""
+        return pins, "; ".join(entry_errors)
 
     def github_repo_from_url(self, repo_url: str) -> Optional[str]:
         match = GITHUB_REPO_URL.match(repo_url.strip())
@@ -435,14 +486,18 @@ class PreCommitPinAuditor(Processor):
     def resolve_upstream(self, repo_names: List[str]) -> Dict[str, Dict[str, Any]]:
         """One lookup per distinct repo: releases first, tags when there are no releases."""
         ignored = set(as_list(self.env.get("ignore_repos")))
+        per_page_value = self.env.get("releases_per_page", DEFAULT_PER_PAGE)
         try:
-            per_page = int(self.env.get("releases_per_page", DEFAULT_PER_PAGE))
-        except (TypeError, ValueError) as cast_error:
+            # str() first, so 3.5 and True fail instead of becoming 3 and 1.
+            per_page = int(str(per_page_value).strip())
+        except ValueError:
+            per_page = 0
+        if per_page < 1:
             raise BadArgumentsError(
-                "releases_per_page must be a whole number, got {!r}".format(
-                    self.env.get("releases_per_page")
+                "releases_per_page must be a whole number of 1 or more, got {!r}".format(
+                    per_page_value
                 )
-            ) from cast_error
+            )
         session = autopkglib.github.GitHubSession(
             self.env["CURL_PATH"],
             self.env.get("curl_opts"),
@@ -470,6 +525,11 @@ class PreCommitPinAuditor(Processor):
                     "latest_tag": latest_tag,
                     "source": source,
                     "error": "",
+                    # GitHub's prerelease flag per tag, so compare_pin ranks a pinned tag the
+                    # way the selection did, also when the tag's spelling looks stable.
+                    "prerelease_tags": sorted(
+                        tag["tag"] for tag in tags if tag["flagged_prerelease"]
+                    ),
                 }
             except ProcessorError as lookup_error:
                 self.output("WARNING: {} lookup failed: {}".format(name, lookup_error))
@@ -521,23 +581,32 @@ class PreCommitPinAuditor(Processor):
         return candidates, "tags", calls
 
     def highest_stable_tag(self, candidates: List[Dict[str, Any]]) -> Tuple[str, str]:
-        """(tag, version). Highest version wins, tag string breaks ties deterministically."""
+        """(tag, version). Highest version wins; for one version a release beats a prerelease,
+        whose -rc1 the version omits; then what follows the version, read as a version (rc.10 over
+        rc.9), then the tag string."""
         include_prereleases = truthy(self.env.get("include_prereleases"))
-        ranked: List[Tuple[Any, str, str]] = []
+        ranked: List[Tuple[Any, bool, Any, str, str]] = []
         for candidate in candidates:
             tag = candidate["tag"]
-            if not include_prereleases and (
-                candidate["flagged_prerelease"] or PRERELEASE_MARKER.search(tag)
-            ):
+            prerelease = bool(candidate["flagged_prerelease"] or PRERELEASE_MARKER.search(tag))
+            if prerelease and not include_prereleases:
                 continue
             match = VERSION_IN_TAG.search(tag)
             if not match:
                 continue
-            ranked.append((APLooseVersion(match.group(1)), tag, match.group(1)))
+            ranked.append(
+                (
+                    APLooseVersion(match.group(1)),
+                    not prerelease,
+                    APLooseVersion(tag_suffix(tag)),
+                    tag,
+                    match.group(1),
+                )
+            )
         if not ranked:
             raise ProcessorError("no stable tag among {} candidate(s)".format(len(candidates)))
-        ranked.sort(key=lambda item: (item[0], item[1]))
-        return ranked[-1][1], ranked[-1][2]
+        ranked.sort()
+        return ranked[-1][3], ranked[-1][4]
 
     def classify(
         self, configs: List[Dict[str, Any]], upstream: Dict[str, Dict[str, Any]]
@@ -569,17 +638,23 @@ class PreCommitPinAuditor(Processor):
                 if latest.get("error"):
                     pin["status"] = "error"
                     pin["error"] = latest["error"]
-                    totals["errors"] += 1
                     continue
                 if latest.get("source") == "ignored":
                     pin["status"] = "ignored"
                     totals["skipped"] += 1
                     continue
-                pin["status"] = self.compare_pin(pin["rev"], pin["latest_tag"])
+                pin["status"] = self.compare_pin(
+                    pin["rev"], pin["latest_tag"], set(latest.get("prerelease_tags") or [])
+                )
                 totals[pin["status"]] = totals.get(pin["status"], 0) + 1
+        # Repos whose lookup failed, once each however many pins name them, and also when every
+        # pin on the repo is a frozen SHA that never reaches the error branch above.
+        totals["errors"] = sum(1 for name in resolved if upstream[name].get("error"))
         return totals
 
-    def compare_pin(self, revision: str, latest_tag: str) -> str:
+    def compare_pin(
+        self, revision: str, latest_tag: str, prerelease_tags: Optional[Set[str]] = None
+    ) -> str:
         """Exact tag match is `current`; otherwise compare the versions inside the tags."""
         if revision == latest_tag:
             return "current"
@@ -593,8 +668,13 @@ class PreCommitPinAuditor(Processor):
             return "stale"
         if pinned > newest:
             return "ahead"
-        # Same version, different tag string: a rebuild tag like v0.11.0.1-1. Treat the
-        # exact-match failure as stale so the rebuild is not silently skipped.
+        # Same version, different tags: order them as highest_stable_tag does, so a prerelease
+        # (-rc.9) is below the release, which is below a rebuild tag such as shellcheck-py's
+        # v0.11.0.1-1. An equal rank is stale, so a renamed tag is never silently skipped.
+        prerelease_tags = prerelease_tags or set()
+        pinned_rank = tag_rank(revision, revision in prerelease_tags)
+        if pinned_rank > tag_rank(latest_tag, latest_tag in prerelease_tags):
+            return "ahead"
         return "stale"
 
     def write_report(

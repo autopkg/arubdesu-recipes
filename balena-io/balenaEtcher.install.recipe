@@ -30,7 +30,7 @@
 						<key>destination_path</key>
 						<string>/Applications</string>
 						<key>source_item</key>
-						<string>balenaEtcher.app</string>
+						<string>Etcher.app</string>
 					</dict>
 				</array>
 			</dict>

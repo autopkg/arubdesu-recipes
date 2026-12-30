@@ -80,6 +80,7 @@ class ProductBuilderTests(unittest.TestCase):
             ["Alpha.pkg", "Beta.pkg", "Distribution"],
         )
         self.assertFalse((self.temp_path / "Example-1.0.pkg.building").exists())
+        self.assertIs(env["new_package_request"], True)
 
     @unittest.skipUnless(ON_MACOS, NEEDS_MACOS)
     def test_unsigned_component_fails_the_signature_check(self) -> None:
@@ -93,6 +94,11 @@ class ProductBuilderTests(unittest.TestCase):
         env = self.run_builder()
         self.assertEqual(env["pkg_path"], str(pkg_path))
         self.assertEqual(pkg_path.read_bytes(), b"built earlier")
+        self.assertIs(env["new_package_request"], False)
+
+    def test_no_folder_to_build_in_is_a_processor_error(self) -> None:
+        with self.assertRaisesRegex(ProcessorError, "pkgdir or RECIPE_CACHE_DIR must be set"):
+            self.run_builder(RECIPE_CACHE_DIR="", DISABLE_CODE_SIGNATURE_VERIFICATION=True)
 
     def test_stops_with_processor_error(self) -> None:
         cases = {

@@ -8,7 +8,7 @@
     <string>com.github.arubdesu.install.Pacifist</string>
     <key>Input</key>
     <dict>
-        <key>Name</key>
+        <key>NAME</key>
         <string>Pacifist</string>
     </dict>
     <key>MinimumVersion</key>

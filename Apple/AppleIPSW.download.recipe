@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Finds the restore image (IPSW) Apple currently signs for MODEL, such as Mac17,2 or iPad13,8, downloads it and checks it against the feed's SHA-1 with n8felton's SHA1Checksum; autopkg run --check stops after finding it and downloads nothing. An empty MODEL follows the newest macOS IPSW for any Mac. Mac IPSWs come from Apple's mesu feed, iPhone and iPad IPSWs from iTunes' version feed. Set IPSW_URL to an IPSW's URL on updates.cdn-apple.com to download a release the feeds no longer list, such as an older macOS for a test VM. IPSWs are 10-26 GB. Needs the n8felton-recipes repo.</string>
+	<string>Finds the restore image (IPSW) Apple currently signs for MODEL, such as Mac17,2 or iPad13,8, downloads it and checks it against the feed's SHA-1 with n8felton's SHA1Checksum; autopkg run --check stops after finding it and downloads nothing. An empty MODEL follows the newest macOS IPSW for any Mac. Mac IPSWs come from Apple's mesu feed, iPhone and iPad IPSWs from iTunes' version feed. Set IPSW_URL to an IPSW's URL on updates.cdn-apple.com to download a release the feeds no longer list, such as an older macOS for a test VM; no feed gives that IPSW a SHA-1, so it is hashed but not checked. IPSWs are 10-26 GB. Needs the n8felton-recipes repo.</string>
 	<key>Identifier</key>
 	<string>com.github.autopkg.arubdesu-recipes.appleipsw.download</string>
 	<key>Input</key>

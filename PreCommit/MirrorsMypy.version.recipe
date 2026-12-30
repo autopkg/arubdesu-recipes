@@ -24,7 +24,7 @@ No asset_regex is set, so this is a version-only lookup. Setting one would make 
 		<string></string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>1.0.0</string>
+	<string>2.3</string>
 	<key>Process</key>
 	<array>
 		<dict>

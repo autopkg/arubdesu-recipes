@@ -32,6 +32,8 @@ from tests.support import (
 
 PROCESSOR_PATH = "SharedProcessors/TerraformLockAuditor.py"
 PROCESSOR_CLASS = load_processor(PROCESSOR_PATH)
+# The module-level constraint reader, reached through a method's globals.
+CONSTRAINT_ALLOWS = PROCESSOR_CLASS.main.__globals__["constraint_allows"]
 LOCK_NAME = ".terraform.lock.hcl"
 FIXTURE_DIR = FIXTURES_DIR / "terraform_lock_auditor"
 SERVICE_A = FIXTURE_DIR / "service-a.terraform.lock.hcl"
@@ -43,7 +45,7 @@ GENERATED_UTC = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
 
 
 def versions_url(namespace: str, name: str, host: str = REGISTRY) -> str:
-    return f"https://{host}/v1/providers/{namespace}/{name}"
+    return f"https://{host}/v1/providers/{namespace}/{name}/versions"
 
 
 def route_json(fake: FakeCurl, url: str, payload: Any) -> None:
@@ -51,11 +53,17 @@ def route_json(fake: FakeCurl, url: str, payload: Any) -> None:
     add_route(fake, url, body)
 
 
+def route_discovery(fake: FakeCurl, host: str = REGISTRY, base: str = "/v1/providers/") -> None:
+    """Answers the host's service discovery document, as registry.terraform.io does."""
+    route_json(fake, f"https://{host}/.well-known/terraform.json", {"providers.v1": base})
+
+
 def route_versions(fake: FakeCurl, namespace: str, name: str, *versions: str) -> None:
     """Answers the registry's versions endpoint for one provider."""
+    # The Provider Registry Protocol's shape: one object per version.
     payload: Dict[str, Any] = {
-        "source": f"https://github.com/{namespace}/terraform-provider-{name}",
-        "versions": list(versions),
+        "id": f"{namespace}/{name}",
+        "versions": [{"version": version, "protocols": ["5.0"]} for version in versions],
     }
     url = versions_url(namespace, name)
     route_json(fake, url, payload)
@@ -82,6 +90,14 @@ def lock_text(*providers: Tuple[str, str]) -> str:
         version_line = f'  version = "{version}"\n' if version else ""
         blocks.append(f'provider "{source}" {{\n{version_line}  hashes = []\n}}\n')
     return "\n".join(blocks)
+
+
+def constrained_lock(source: str, version: str, constraints: str) -> str:
+    """A lock file with one provider block carrying a constraints line."""
+    return (
+        f'provider "{source}" {{\n  version     = "{version}"\n'
+        f'  constraints = "{constraints}"\n  hashes = []\n}}\n'
+    )
 
 
 def make_tree(test_case: unittest.TestCase, files: Dict[str, str]) -> Path:
@@ -113,6 +129,7 @@ def statuses_by_location(report: Dict[str, Any]) -> Dict[Tuple[str, str], str]:
 class TerraformLockAuditorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = start_fake_curl(self)
+        route_discovery(self.fake)
         output_dir = Path(tempfile.mkdtemp(prefix="terraform-report-"))
         self.addCleanup(shutil.rmtree, output_dir, ignore_errors=True)
         self.output_dir = output_dir
@@ -172,9 +189,11 @@ class TerraformLockAuditorTests(unittest.TestCase):
             "pins": 13,
             "current": 2,
             "stale": 2,
+            "constrained": 0,
             "major_behind": 2,
             "ahead": 1,
             "errors": 1,
+            "constraint_errors": 0,
             "skipped": 5,
         }
         self.assertEqual(counts, expected_counts)
@@ -183,13 +202,16 @@ class TerraformLockAuditorTests(unittest.TestCase):
         self.assertEqual(result["terraform_pins_total"], 13)
         self.assertEqual(result["terraform_stale_pins"], 2)
         self.assertEqual(result["terraform_major_behind_pins"], 2)
+        self.assertEqual(result["terraform_constrained_pins"], 0)
         self.assertEqual(result["terraform_ahead_pins"], 1)
         self.assertEqual(result["terraform_lookup_errors"], 1)
         summary = result["terraform_summary"]
         self.assertTrue(
-            summary.startswith("2 stale, 2 a major behind, of 13 pins across 2 locks (")
+            summary.startswith(
+                "2 stale, 2 a major behind, 0 constrained, of 13 pins across 2 locks ("
+            )
         )
-        self.assertTrue(summary.endswith(" providers, 1 lookup errors)"))
+        self.assertTrue(summary.endswith(" providers, 1 lookup errors, 0 unreadable constraints)"))
 
     def test_pin_details_recorded(self) -> None:
         self.audit_fixtures()
@@ -214,13 +236,13 @@ class TerraformLockAuditorTests(unittest.TestCase):
         providers = report["providers"]
         self.assertEqual(providers[f"{REGISTRY}/hashicorp/tls"]["skip_reason"], "ignored")
         self.assertEqual(providers[f"{REGISTRY}/hashicorp"]["skip_reason"], "malformed_source")
-        aws_source = providers[f"{REGISTRY}/hashicorp/aws"]["upstream_source"]
-        self.assertEqual(aws_source, "https://github.com/hashicorp/terraform-provider-aws")
 
     def test_each_provider_looked_up_once(self) -> None:
         self.audit_fixtures()
         urls = requested_urls(self.fake)
+        # Service discovery once, then one call per provider.
         expected = [
+            f"https://{REGISTRY}/.well-known/terraform.json",
             versions_url("hashicorp", "aws"),
             versions_url("hashicorp", "random"),
             versions_url("hashicorp", "null"),
@@ -284,11 +306,125 @@ class TerraformLockAuditorTests(unittest.TestCase):
                 self.assertEqual(pin["status"], expected_status)
                 self.assertEqual(pin["latest_in_major"], expected_in_major)
 
+    def test_constraint_operators(self) -> None:
+        # (constraints, version, permitted)
+        cases: List[Tuple[str, str, bool]] = [
+            ("", "9.9.9", True),
+            ("5.0.0", "5.0.0", True),
+            ("5.0.0", "5.0.1", False),
+            ("= 5.0.0", "5.0", True),
+            ("!= 5.1.0", "5.1.0", False),
+            ("!= 5.1.0", "5.2.0", True),
+            ("> 5.1.0", "5.1.0", False),
+            ("> 5.1.0", "5.1.1", True),
+            (">= 5.1.0", "5.1.0", True),
+            (">= 5.1.0", "5.0.9", False),
+            ("< 5.1.0", "5.1.0", False),
+            ("< 5.1.0", "5.0.9", True),
+            ("<= 5.1.0", "5.1.0", True),
+            ("<= 5.1.0", "5.1.1", False),
+            (">= 4.0, < 5.0", "4.9.9", True),
+            (">= 4.0, < 5.0", "5.0.0", False),
+            ("~> 5.0", "5.0.0", True),
+            ("~> 5.0", "5.90.0", True),
+            ("~> 5.0", "6.0.0", False),
+            ("~> 5.0", "4.9.0", False),
+            ("~> 5.0.1", "5.0.1", True),
+            ("~> 5.0.1", "5.0.9", True),
+            ("~> 5.0.1", "5.0.0", False),
+            ("~> 5.0.1", "5.1.0", False),
+            (">= 1.0", "1.1.0-beta1", False),
+            ("= 1.1.0-beta1", "1.1.0-beta1", True),
+            (">= 5.0.0, != 5.1.0-beta1", "5.1.0", True),
+            ("> 5.1.0-beta1", "5.1.0", True),
+            ("< 5.1.0-beta1", "5.1.0", False),
+            (">= 6.0.0-beta1", "6.0.0", True),
+            (">= 6.0.0-beta1", "6.75.0", True),
+            ("~> 5", "6.0.0", False),
+            ("~> 5", "5.9.0", True),
+            ("~> 5.0.0", "5", True),
+        ]
+        for constraints, version, permitted in cases:
+            with self.subTest(constraints=constraints, version=version):
+                self.assertEqual(CONSTRAINT_ALLOWS(version, constraints), permitted)
+        with self.assertRaisesRegex(ValueError, "cannot read constraint term"):
+            CONSTRAINT_ALLOWS("5.0.0", "=> 5.0")
+        with self.assertRaisesRegex(ValueError, "cannot read constraint term"):
+            CONSTRAINT_ALLOWS("5.0.0", ">= five")
+        # A registry version that is not a version is never permitted, and never an error.
+        self.assertFalse(CONSTRAINT_ALLOWS("latest", ">= 1.0"))
+
+    def test_constraints_decide_stale_or_constrained(self) -> None:
+        source = f"{REGISTRY}/hashicorp/aws"
+        published = ["5.0.0", "5.0.5", "5.100.0", "6.2.0"]
+        # (case, pinned, constraints, status, latest_permitted)
+        cases: List[Tuple[str, str, str, str, str]] = [
+            ("exact pin forbids the bump", "5.0.0", "= 5.0.0", "constrained", "5.0.0"),
+            ("patch-only window", "5.0.0", "~> 5.0.0", "stale", "5.0.5"),
+            ("minor window", "5.0.0", "~> 5.0", "stale", "5.100.0"),
+            ("window already at its top", "5.0.5", "~> 5.0.0", "constrained", "5.0.5"),
+        ]
+        for case, pinned, constraints, expected_status, expected_permitted in cases:
+            with self.subTest(case):
+                route_versions(self.fake, "hashicorp", "aws", *published)
+                text = constrained_lock(source, pinned, constraints)
+                pin = self.audit_one_lock(text)
+                self.assertEqual(pin["status"], expected_status)
+                self.assertEqual(pin["latest_permitted"], expected_permitted)
+                self.assertEqual(pin["latest_in_major"], "5.100.0")
+
+    def test_constrained_counts_and_never_fails_the_run(self) -> None:
+        route_versions(self.fake, "hashicorp", "aws", "5.0.0", "5.100.0")
+        lock = constrained_lock(f"{REGISTRY}/hashicorp/aws", "5.0.0", "= 5.0.0")
+        root = make_tree(self, {LOCK_NAME: lock})
+        result = self.audit(lock_search_roots=str(root), fail_on_stale=True)
+        self.assertEqual(result["terraform_stale_pins"], 0)
+        self.assertEqual(result["terraform_constrained_pins"], 1)
+        self.assertTrue(
+            result["terraform_summary"].startswith("0 stale, 0 a major behind, 1 constrained")
+        )
+        report = read_report(self.report_path)
+        self.assertEqual(report["totals"]["constrained"], 1)
+
+    def test_unreadable_constraints_make_the_pin_an_error(self) -> None:
+        route_versions(self.fake, "hashicorp", "aws", "5.0.0", "5.100.0")
+        text = constrained_lock(f"{REGISTRY}/hashicorp/aws", "5.0.0", "=> 5.0")
+        pin = self.audit_one_lock(text)
+        self.assertEqual(pin["status"], "error")
+        self.assertEqual(pin["error"], "constraints '=> 5.0': cannot read constraint term '=> 5.0'")
+        report = read_report(self.report_path)
+        # The registry answered, so this is not a lookup error.
+        self.assertEqual(report["totals"]["errors"], 0)
+        self.assertEqual(report["totals"]["constraint_errors"], 1)
+
     def test_include_prereleases(self) -> None:
         route_versions(self.fake, "example-org", "betaonly", "1.0.0-beta1", "1.0.0-beta2")
         text = lock_text((f"{REGISTRY}/example-org/betaonly", "1.0.0-beta1"))
         pin = self.audit_one_lock(text, include_prereleases="true")
         self.assertEqual((pin["status"], pin["latest_stable"]), ("stale", "1.0.0-beta2"))
+
+    def test_prerelease_identifiers_in_semver_order(self) -> None:
+        version_key = PROCESSOR_CLASS.main.__globals__["version_key"]
+        # (lower, higher): numbers numerically, text lexically, numbers below text.
+        pairs = [
+            ("1.0.0-beta.2", "1.0.0-beta.10"),
+            ("1.0.0-beta10", "1.0.0-beta2"),
+            ("1.0.0-1", "1.0.0-alpha"),
+            ("1.0.0-rc.1", "1.0.0"),
+        ]
+        for lower, higher in pairs:
+            with self.subTest(lower=lower, higher=higher):
+                self.assertLess(version_key(lower), version_key(higher))
+
+    def test_release_sorts_after_its_prereleases(self) -> None:
+        # APLooseVersion ranks 1.0.0-beta1 above 1.0.0; Terraform and SemVer put it below.
+        route_versions(self.fake, "example-org", "shipped", "1.0.0-beta1", "1.0.0")
+        beta_pin = lock_text((f"{REGISTRY}/example-org/shipped", "1.0.0-beta1"))
+        pin = self.audit_one_lock(beta_pin)
+        self.assertEqual((pin["status"], pin["latest_stable"]), ("stale", "1.0.0"))
+        release_pin = lock_text((f"{REGISTRY}/example-org/shipped", "1.0.0"))
+        pin = self.audit_one_lock(release_pin, include_prereleases="true")
+        self.assertEqual((pin["status"], pin["latest_stable"]), ("current", "1.0.0"))
 
     def test_lookup_failures_are_recorded_not_raised(self) -> None:
         url = versions_url("example-org", "failing")
@@ -309,9 +445,10 @@ class TerraformLockAuditorTests(unittest.TestCase):
 
     def test_registry_host_override(self) -> None:
         opentofu = "registry.opentofu.org"
-        payload = {"versions": ["5.40.0", "5.41.0"]}
+        payload = {"versions": [{"version": "5.40.0"}, {"version": "5.41.0"}]}
         opentofu_url = versions_url("hashicorp", "aws", host=opentofu)
         route_json(self.fake, opentofu_url, payload)
+        route_discovery(self.fake, opentofu)
         text = lock_text(
             (f"{opentofu}/hashicorp/aws", "5.40.0"), (f"{REGISTRY}/hashicorp/random", "3.6.0")
         )
@@ -326,6 +463,53 @@ class TerraformLockAuditorTests(unittest.TestCase):
         }
         self.assertEqual(statuses, expected)
         self.assertEqual(report["registry_host"], opentofu)
+
+    def test_registry_host_with_its_own_provider_path(self) -> None:
+        # Terraform Enterprise and HCP Terraform advertise /api/registry/v1/providers/.
+        route_discovery(self.fake, PRIVATE_HOST, "/api/registry/v1/providers/")
+        payload = {"versions": [{"version": "1.0.0"}, {"version": "1.1.0"}]}
+        url = f"https://{PRIVATE_HOST}/api/registry/v1/providers/corp/thing/versions"
+        route_json(self.fake, url, payload)
+        root = make_tree(self, {LOCK_NAME: lock_text((f"{PRIVATE_HOST}/corp/thing", "1.0.0"))})
+        self.audit(lock_search_roots=str(root), registry_host=PRIVATE_HOST)
+        statuses = statuses_by_location(read_report(self.report_path))
+        self.assertEqual(statuses, {(root.name, f"{PRIVATE_HOST}/corp/thing"): "stale"})
+
+    def test_failed_discovery_is_each_providers_error_and_fetched_once(self) -> None:
+        text = lock_text(
+            (f"{PRIVATE_HOST}/corp/one", "1.0.0"), (f"{PRIVATE_HOST}/corp/two", "1.0.0")
+        )
+        root = make_tree(self, {LOCK_NAME: text})
+        self.audit(lock_search_roots=str(root), registry_host=PRIVATE_HOST)
+        report = read_report(self.report_path)
+        errors = [
+            report["providers"][f"{PRIVATE_HOST}/corp/{name}"]["error"] for name in ("one", "two")
+        ]
+        self.assertTrue(all("terraform.json" in error for error in errors), errors)
+        self.assertEqual(errors[0], errors[1])
+        self.assertEqual(
+            requested_urls(self.fake), [f"https://{PRIVATE_HOST}/.well-known/terraform.json"]
+        )
+
+    def test_lookup_errors_count_providers_not_pins(self) -> None:
+        # Two locks pin one provider whose lookup fails: one provider, one lookup error.
+        text = lock_text((f"{REGISTRY}/example-org/gone", "1.0.0"))
+        root = make_tree(self, {f"a/{LOCK_NAME}": text, f"b/{LOCK_NAME}": text})
+        result = self.audit(lock_search_roots=str(root))
+        report = read_report(self.report_path)
+        self.assertEqual(report["totals"]["errors"], 1)
+        self.assertEqual(result["terraform_lookup_errors"], 1)
+        self.assertIn("(1 providers, 1 lookup errors,", result["terraform_summary"])
+
+    def test_equal_versions_in_other_spellings_are_current(self) -> None:
+        route_versions(self.fake, "example-org", "spelled", "5.0.0")
+        text = lock_text(
+            (f"{REGISTRY}/example-org/spelled", "5.0"),
+        )
+        root = make_tree(self, {LOCK_NAME: text})
+        self.audit(lock_search_roots=str(root))
+        statuses = statuses_by_location(read_report(self.report_path))
+        self.assertEqual(statuses, {(root.name, f"{REGISTRY}/example-org/spelled"): "current"})
 
     def test_ignored_private_provider_reads_ignored(self) -> None:
         # ignore_providers' own documented example is a private host, so `ignored` has to win
@@ -346,7 +530,9 @@ class TerraformLockAuditorTests(unittest.TestCase):
         # providers are left out, as PreCommitPinAuditor leaves out ignored repos.
         result = self.audit_fixtures()
         self.assertEqual(result["terraform_providers_checked"], 8)
-        self.assertIn("(8 providers, 1 lookup errors)", result["terraform_summary"])
+        self.assertIn(
+            "(8 providers, 1 lookup errors, 0 unreadable constraints)", result["terraform_summary"]
+        )
 
     def test_empty_and_unreadable_locks(self) -> None:
         route_versions(self.fake, "hashicorp", "random", "3.6.0")
@@ -359,6 +545,9 @@ class TerraformLockAuditorTests(unittest.TestCase):
         }
         root = make_tree(self, files)
         os.chmod(root / "unreadable" / LOCK_NAME, 0)
+        not_utf8 = root / "not-utf8" / LOCK_NAME
+        not_utf8.parent.mkdir()
+        not_utf8.write_bytes(b"# \xff\n" + good_lock.encode("utf-8"))
         result = self.audit(lock_search_roots=str(root))
         report = read_report(self.report_path)
         # Lock directory name -> (its pin count, its parse error).
@@ -370,7 +559,9 @@ class TerraformLockAuditorTests(unittest.TestCase):
         self.assertEqual(recorded["good"], (1, ""))
         self.assertEqual(recorded["unreadable"][0], 0)
         self.assertIn("Permission denied", recorded["unreadable"][1])
-        self.assertEqual(result["terraform_locks_scanned"], 3)
+        self.assertEqual(recorded["not-utf8"][0], 0)
+        self.assertIn("utf-8", recorded["not-utf8"][1])
+        self.assertEqual(result["terraform_locks_scanned"], 4)
 
     def test_explicit_lock_paths(self) -> None:
         route_versions(self.fake, "hashicorp", "random", "3.6.0")
@@ -425,8 +616,10 @@ class TerraformLockAuditorTests(unittest.TestCase):
 
     def test_bad_max_depth_raises(self) -> None:
         root = make_tree(self, {LOCK_NAME: "# no providers\n"})
-        with self.assertRaisesRegex(ProcessorError, "max_depth must be a whole number, got 'deep'"):
-            self.audit(lock_search_roots=str(root), max_depth="deep")
+        for bad_value in ("deep", 3.5, True, -1):
+            with self.subTest(bad_value=bad_value):
+                with self.assertRaisesRegex(ProcessorError, "must be a whole number of 0 or more"):
+                    self.audit(lock_search_roots=str(root), max_depth=bad_value)
 
     def test_fail_on_stale(self) -> None:
         route_versions(self.fake, "hashicorp", "aws", "5.40.0", "5.90.0", "6.2.0")
@@ -434,7 +627,8 @@ class TerraformLockAuditorTests(unittest.TestCase):
         for setting in (True, "true", "yes"):
             with self.subTest(setting=setting):
                 self.report_path.unlink(missing_ok=True)
-                with self.assertRaisesRegex(ProcessorError, "1 stale, 0 a major behind, of 1 pins"):
+                stale_summary = "1 stale, 0 a major behind, 0 constrained, of 1 pins"
+                with self.assertRaisesRegex(ProcessorError, stale_summary):
                     self.audit(lock_search_roots=str(root), fail_on_stale=setting)
                 report = read_report(self.report_path)
                 self.assertEqual(report["totals"]["stale"], 1)
@@ -514,6 +708,7 @@ class TerraformLockAuditorStandaloneTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.fake = start_fake_curl(self)
+        route_discovery(self.fake)
         route_versions(self.fake, "hashicorp", "aws", "5.40.0", "5.90.0")
         stale_lock = lock_text((f"{REGISTRY}/hashicorp/aws", "5.40.0"))
         self.root = make_tree(self, {f"stack/{LOCK_NAME}": stale_lock})
@@ -543,7 +738,7 @@ class TerraformLockAuditorStandaloneTests(unittest.TestCase):
                 "stale under fail_on_stale",
                 [roots_argument, report_argument, curl_argument, "fail_on_stale=1"],
                 4,
-                b"1 stale, 0 a major behind",
+                b"1 stale, 0 a major behind, 0 constrained",
             ),
         ]
         for case, arguments, expected_code, expected_text in cases:

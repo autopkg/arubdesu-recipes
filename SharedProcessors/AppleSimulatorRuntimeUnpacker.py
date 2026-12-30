@@ -39,6 +39,11 @@ CP = "/bin/cp"
 # Written in destination_path: the archive's size, modification time and inode, and the image
 # unpacked from it, so a later run with the same archive does not unpack it again.
 RECORD_NAME = "unpacked-from.json"
+# Written in destination_path before unpacking starts, so a run stopped before the record
+# exists still marks the folder as this processor's and the next run can empty it.
+OWNER_MARKER_NAME = ".AppleSimulatorRuntimeUnpacker"
+# Everything this processor writes in destination_path; anything else there is the caller's.
+OWN_ENTRIES = {RECORD_NAME, OWNER_MARKER_NAME, "unpacked", "empty", "decrypted.aa"}
 # The image's place in the unpacked asset, beside Firmware/ and the cryptex's manifests.
 IMAGE_GLOB = "AssetData/Restore/*.dmg"
 # Where 18.x-era runtimes (tvOS 18.0 and 18.4 measured) put an unsigned image that holds the
@@ -66,7 +71,11 @@ class AppleSimulatorRuntimeUnpacker(Processor):
         },
         "destination_path": {
             "required": False,
-            "description": "Folder to unpack into. Default: unpacked in the recipe's cache.",
+            "description": (
+                "Folder to unpack into, emptied before each unpack. Default: unpacked in the "
+                "recipe's cache. A folder given here must be new, empty, or one this processor "
+                "unpacked into before."
+            ),
         },
         "requirement": {
             "required": False,
@@ -90,9 +99,10 @@ class AppleSimulatorRuntimeUnpacker(Processor):
     def main(self) -> None:
         archive_path = Path(self.env["archive_path"])
         key = str(self.env["archive_decryption_key"])
-        destination = Path(
-            self.env.get("destination_path") or Path(self.env["RECIPE_CACHE_DIR"]) / "unpacked"
-        )
+        cache_dir = self.env.get("RECIPE_CACHE_DIR")
+        if not self.env.get("destination_path") and not cache_dir:
+            raise ProcessorError("destination_path or RECIPE_CACHE_DIR must be set.")
+        destination = Path(self.env.get("destination_path") or Path(cache_dir) / "unpacked")
         requirement = str(self.env.get("requirement") or "anchor apple")
         try:
             archive_stat = archive_path.stat()
@@ -119,8 +129,22 @@ class AppleSimulatorRuntimeUnpacker(Processor):
             and image_path.is_file()
         )
         if unpack_changed:
+            # The default folder is this processor's own. A destination_path given as input is
+            # emptied only when it is new or empty, or holds this processor's record or marker and
+            # nothing it does not write, so the archive or a file of the caller's is never deleted.
+            if destination.exists() and not destination.is_dir():
+                raise ProcessorError(f"destination_path {destination} is not a folder.")
+            if self.env.get("destination_path") and destination.is_dir():
+                owned = record_path.is_file() or (destination / OWNER_MARKER_NAME).is_file()
+                entries = {entry.name for entry in destination.iterdir()}
+                if entries and (not owned or entries - OWN_ENTRIES):
+                    raise ProcessorError(
+                        f"destination_path {destination} holds files this processor did not "
+                        "write; give it a new or empty folder."
+                    )
             shutil.rmtree(destination, ignore_errors=True)
             destination.mkdir(parents=True)
+            (destination / OWNER_MARKER_NAME).touch()
             decrypted_path = destination / "decrypted.aa"
             try:
                 self.run_tool(

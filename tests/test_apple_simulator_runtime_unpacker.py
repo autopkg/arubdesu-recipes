@@ -22,6 +22,7 @@ from tests.support import load_processor, run_processor
 PROCESSOR = load_processor("SharedProcessors/AppleSimulatorRuntimeUnpacker.py")
 KEY = "c2VjcmV0LWtleQ=="
 IMAGE = "AssetData/Restore/141-82800-074.dmg"
+OWNER_MARKER = ".AppleSimulatorRuntimeUnpacker"
 # Each stand-in logs its arguments, one run per line, to the log beside it.
 STAND_INS = {
     "aea": """
@@ -119,7 +120,7 @@ class UnpackerTests(unittest.TestCase):
         # The decrypted archive and the empty patch source are gone; the record is written.
         self.assertEqual(
             sorted(path.name for path in (self.cache_path / "unpacked").iterdir()),
-            ["unpacked", "unpacked-from.json"],
+            [OWNER_MARKER, "unpacked", "unpacked-from.json"],
         )
         record = json.loads((self.cache_path / "unpacked" / "unpacked-from.json").read_text())
         self.assertEqual(record["image"], f"unpacked/{IMAGE}")
@@ -163,7 +164,10 @@ class UnpackerTests(unittest.TestCase):
         with mock.patch.dict(PROCESSOR.main.__globals__, {"json": full_volume}):
             with self.assertRaisesRegex(ProcessorError, "Cannot write .*No space left"):
                 self.run_unpacker()
-        self.assertEqual(list((self.cache_path / "unpacked").iterdir()), [])
+        # Only the marker that lets the next run empty the folder is left.
+        self.assertEqual(
+            [path.name for path in (self.cache_path / "unpacked").iterdir()], [OWNER_MARKER]
+        )
         self.assertTrue(self.archive_path.exists())
 
     def test_plain_archive_falls_back_to_extract(self) -> None:
@@ -197,6 +201,53 @@ class UnpackerTests(unittest.TestCase):
             with self.assertRaisesRegex(ProcessorError, "Cannot copy .*No space left"):
                 self.run_unpacker(image_copy_path=str(copy_path))
         self.assertFalse(copy_path.exists())
+
+    def test_given_destination_with_callers_files_is_kept(self) -> None:
+        shared = self.cache_path / "shared"
+        shared.mkdir()
+        (shared / "notes.txt").write_text("the caller's", encoding="utf-8")
+        with self.assertRaisesRegex(ProcessorError, "holds files this processor did not write"):
+            self.run_unpacker(destination_path=str(shared))
+        self.assertEqual((shared / "notes.txt").read_text(encoding="utf-8"), "the caller's")
+        # A new folder works, and so does unpacking into it again after the archive changes.
+        fresh = self.cache_path / "fresh"
+        self.assertTrue(self.run_unpacker(destination_path=str(fresh))["unpack_changed"])
+        self.write_archive("ASSET", {IMAGE: "signed image, rebuilt"})
+        self.assertTrue(self.run_unpacker(destination_path=str(fresh))["unpack_changed"])
+        # A file of the caller's added after an unpack is kept, record or not.
+        (fresh / "notes.txt").write_text("the caller's", encoding="utf-8")
+        self.write_archive("ASSET", {IMAGE: "signed image, rebuilt again"})
+        with self.assertRaisesRegex(ProcessorError, "holds files this processor did not write"):
+            self.run_unpacker(destination_path=str(fresh))
+        self.assertEqual((fresh / "notes.txt").read_text(encoding="utf-8"), "the caller's")
+        # A file where the folder should be is refused, not deleted.
+        a_file = self.cache_path / "a-file"
+        a_file.write_text("the caller's", encoding="utf-8")
+        with self.assertRaisesRegex(ProcessorError, "is not a folder"):
+            self.run_unpacker(destination_path=str(a_file))
+        self.assertEqual(a_file.read_text(encoding="utf-8"), "the caller's")
+
+    def test_given_destination_retried_after_an_interrupted_unpack(self) -> None:
+        # A run killed mid-extract leaves partial files and no record; the next run retries.
+        fresh = self.cache_path / "fresh"
+
+        def killed_mid_extract(_archive: Path, destination: Path) -> None:
+            (destination / "unpacked").mkdir()
+            (destination / "unpacked" / "partial").write_text("half", encoding="utf-8")
+            raise KeyboardInterrupt
+
+        with mock.patch.object(PROCESSOR, "unpack", side_effect=killed_mid_extract):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_unpacker(destination_path=str(fresh))
+        self.assertTrue((fresh / "unpacked" / "partial").is_file())
+        self.assertTrue(self.run_unpacker(destination_path=str(fresh))["unpack_changed"])
+        self.assertFalse((fresh / "unpacked" / "partial").exists())
+
+    def test_no_folder_to_unpack_into_is_a_processor_error(self) -> None:
+        with self.assertRaisesRegex(
+            ProcessorError, "destination_path or RECIPE_CACHE_DIR must be set"
+        ):
+            self.run_unpacker(RECIPE_CACHE_DIR="")
 
     def test_stops_with_processor_error(self) -> None:
         cases = {
@@ -235,7 +286,8 @@ class UnpackerTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ProcessorError, "aa could not unpack .*invalid stream"):
             self.run_unpacker()
-        self.assertEqual(sorted(path.name for path in (self.cache_path / "unpacked").iterdir()), [])
+        unpacked_names = sorted(path.name for path in (self.cache_path / "unpacked").iterdir())
+        self.assertEqual(unpacked_names, [OWNER_MARKER])
 
 
 if __name__ == "__main__":

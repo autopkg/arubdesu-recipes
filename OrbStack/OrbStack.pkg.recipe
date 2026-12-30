@@ -19,14 +19,34 @@ For Intel use: "amd64" in the ARCH variable</string>
 		<string>OrbStack</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.3</string>
+	<string>2.7.6</string>
 	<key>ParentRecipe</key>
 	<string>com.github.arubdesu.download.OrbStack</string>
 	<key>Process</key>
 	<array>
 		<dict>
 			<key>Processor</key>
+			<string>FindAndReplace</string>
+			<key>Arguments</key>
+			<dict>
+				<key>input_string</key>
+				<string>%ARCH%</string>
+				<key>find</key>
+				<string>amd64</string>
+				<key>replace</key>
+				<string>x86_64</string>
+				<key>result_output_var_name</key>
+				<string>pkg_architecture</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>Processor</key>
 			<string>AppPkgCreator</string>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_path</key>
+				<string>%RECIPE_CACHE_DIR%/%NAME%-%pkg_architecture%-%version%.pkg</string>
+			</dict>
 		</dict>
 	</array>
 </dict>

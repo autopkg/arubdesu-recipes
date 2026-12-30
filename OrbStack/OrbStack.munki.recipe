@@ -42,7 +42,7 @@ For Intel use: "amd64" in the ARCH variable</string>
 		</dict>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>2.3</string>
+	<string>2.7.6</string>
 	<key>ParentRecipe</key>
 	<string>com.github.arubdesu.download.OrbStack</string>
 	<key>Process</key>
@@ -58,7 +58,7 @@ For Intel use: "amd64" in the ARCH variable</string>
 				<string>x86_64</string>
 			</dict>
 			<key>Processor</key>
-			<string>com.github.homebysix.FindAndReplace/FindAndReplace</string>
+			<string>FindAndReplace</string>
 		</dict>
 		<dict>
 			<key>Arguments</key>
