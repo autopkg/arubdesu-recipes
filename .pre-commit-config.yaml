@@ -1,12 +1,9 @@
 ci:
   # pre-commit.ci runs on Linux with no AutoPkg, so .github/workflows/tests.yml runs the tests.
-  # It has no system node for markdownlint-cli2 and no mypy or ty on PATH; the maintainer's runs
-  # cover those.
-  skip: [markdownlint-cli2, mypy, ty, processor-tests]
+  # It has no mypy or ty on PATH; the maintainer's runs cover those.
+  skip: [mypy, ty, processor-tests]
 # The linters and revs of the maintainer's other repos (crond, downtimer), so one
-# ~/.cache/pre-commit serves them all. markdownlint-cli2 runs on the node already installed.
-default_language_version:
-  node: system
+# ~/.cache/pre-commit serves them all.
 repos:
   - repo: https://github.com/homebysix/pre-commit-macadmin
     rev: v1.25.1
@@ -55,10 +52,12 @@ repos:
         name: flake8+bugbear
         # Without it the hook env holds plain flake8 and no B### check runs. Settings in .flake8.
         additional_dependencies: [flake8-bugbear]
-  - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.23.2
+  # rumdl, in Rust, in place of markdownlint-cli2, so no hook needs Node. It reads
+  # .markdownlint-cli2.yaml.
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.4.5
     hooks:
-      - id: markdownlint-cli2
+      - id: rumdl-check
   - repo: local
     hooks:
       # mypy and ty from the active venv (the maintainer's mfvenv), so no hook env is built.
